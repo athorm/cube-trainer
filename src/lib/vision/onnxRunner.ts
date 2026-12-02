@@ -15,6 +15,8 @@ type OrtModule = typeof Ort;
 declare global {
   interface Window {
     ort?: OrtModule;
+    __cubelensOrtQueue?: Promise<unknown>;
+    __cubelensOrtModels?: Promise<OnnxCubeModels> | null;
   }
 }
 
@@ -80,15 +82,50 @@ function loadOrtRuntime(): Promise<OrtModule> {
   return runtimePromise;
 }
 
-let modelsPromise: Promise<OnnxCubeModels> | null = null;
+// ONNX Runtime Web's asyncify WASM build is NOT re-entrant: concurrent session.run() calls
+// (e.g. on Flip/Reset/HMR/mode switch) corrupt the WASM stack with "memory access out of bounds".
+// Anchor the FIFO queue and loaded sessions on window so even Next.js Fast Refresh never overlaps calls.
+function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
+  const prev =
+    (typeof window !== "undefined" ? window.__cubelensOrtQueue : undefined) ??
+    Promise.resolve();
+  const next = prev.then(fn, fn);
+  const tail = next.catch(() => undefined);
+  if (typeof window !== "undefined") {
+    window.__cubelensOrtQueue = tail;
+  }
+  return next;
+}
+
+function disposeTensor(t: unknown): void {
+  if (
+    t &&
+    typeof t === "object" &&
+    "dispose" in t &&
+    typeof (t as { dispose?: unknown }).dispose === "function"
+  ) {
+    try {
+      (t as { dispose: () => void }).dispose();
+    } catch {
+      // Ignore already-disposed tensors
+    }
+  }
+}
 
 export function loadOnnxCubeModels(base = "/models/"): Promise<OnnxCubeModels> {
-  if (modelsPromise) return modelsPromise;
-  modelsPromise = openOnnxCubeModels(base).catch((err) => {
-    modelsPromise = null;
+  if (typeof window !== "undefined" && window.__cubelensOrtModels) {
+    return window.__cubelensOrtModels;
+  }
+  const promise = runSerialized(() => openOnnxCubeModels(base)).catch((err) => {
+    if (typeof window !== "undefined") {
+      window.__cubelensOrtModels = null;
+    }
     throw err;
   });
-  return modelsPromise;
+  if (typeof window !== "undefined") {
+    window.__cubelensOrtModels = promise;
+  }
+  return promise;
 }
 
 async function openOnnxCubeModels(base: string): Promise<OnnxCubeModels> {
@@ -192,23 +229,30 @@ async function runCornerNet(
   cropCanvas: HTMLCanvasElement
 ): Promise<{ corners: Point[]; present: number }> {
   const size = models.meta.in_px;
-  const tensor = new models.ort.Tensor(
-    "float32",
-    cutCropTensor(source, v, size, cropCanvas),
-    [1, 3, size, size]
-  );
-  const out = await session.run({ image: tensor });
-  const xy = out.corners.data as Float32Array;
-  const s = size / v.side;
-  const corners: Point[] = [];
-  for (let k = 0; k < xy.length / 2; k++) {
-    corners.push([
-      (xy[2 * k] * size - size / 2) / s + v.cx,
-      (xy[2 * k + 1] * size - size / 2) / s + v.cy,
-    ]);
-  }
-  const present = (out.present.data as Float32Array)[0];
-  return { corners, present };
+  const inputData = cutCropTensor(source, v, size, cropCanvas);
+  return runSerialized(async () => {
+    const tensor = new models.ort.Tensor("float32", inputData, [1, 3, size, size]);
+    let out: Ort.InferenceSession.OnnxValueMapType | null = null;
+    try {
+      out = await session.run({ image: tensor });
+      const xy = out.corners.data as Float32Array;
+      const s = size / v.side;
+      const corners: Point[] = [];
+      for (let k = 0; k < xy.length / 2; k++) {
+        corners.push([
+          (xy[2 * k] * size - size / 2) / s + v.cx,
+          (xy[2 * k + 1] * size - size / 2) / s + v.cy,
+        ]);
+      }
+      const present = (out.present.data as Float32Array)[0];
+      return { corners, present };
+    } finally {
+      disposeTensor(tensor);
+      if (out) {
+        for (const value of Object.values(out)) disposeTensor(value);
+      }
+    }
+  });
 }
 
 export interface FoundCube {
@@ -336,11 +380,19 @@ export async function readCubeStickersOnnx(
   corners: readonly Point[]
 ): Promise<Float32Array> {
   const size = models.meta.sticker_px * 3;
-  const faces = new models.ort.Tensor(
-    "float32",
-    buildFaceMapsTensor(frame, corners, size),
-    [1, 3, 3, size, size]
-  );
-  const out = await models.reader3.run({ faces });
-  return out.probs.data as Float32Array;
+  const faceData = buildFaceMapsTensor(frame, corners, size);
+  return runSerialized(async () => {
+    const faces = new models.ort.Tensor("float32", faceData, [1, 3, 3, size, size]);
+    let out: Ort.InferenceSession.OnnxValueMapType | null = null;
+    try {
+      out = await models.reader3.run({ faces });
+      // Copy output before disposing ORT tensor memory
+      return new Float32Array(out.probs.data as Float32Array);
+    } finally {
+      disposeTensor(faces);
+      if (out) {
+        for (const value of Object.values(out)) disposeTensor(value);
+      }
+    }
+  });
 }
