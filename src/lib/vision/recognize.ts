@@ -2,6 +2,7 @@ import { getAlgCaseById, OLL_CASES } from "@/data/algs";
 import { applyMoves, getStateFromMoves, invertMoves } from "@/lib/cube/engine";
 import {
   getEOLLFingerprint,
+  lookupOLL1CornerFingerprint,
   lookupOLLFingerprint,
   lookupPLL2SideFingerprint,
   type RecognitionMatch,
@@ -120,6 +121,30 @@ export function recognizeScannedOLL({
   ) as 0 | 1 | 2 | 3;
   const { preAuf, preAufLabel } = preAufFromOffset(effectiveAuf);
   return { algCase, auf: effectiveAuf, preAuf, preAufLabel };
+}
+
+/**
+ * Recognizes any of the 57 Full OLL cases from ONE single corner view (U0..8 + F0..2 + R0..2).
+ */
+export function recognizeScannedOLL1Corner(
+  u9: readonly CubeColorName[],
+  frontTop3: readonly CubeColorName[],
+  rightTop3: readonly CubeColorName[],
+  uColor: CubeColorName = "yellow"
+): ScannedMatch | null {
+  if (u9.length !== 9 || frontTop3.length !== 3 || rightTop3.length !== 3) {
+    return null;
+  }
+  const all15 = [...u9, ...frontTop3, ...rightTop3];
+  const fp15 = all15.map((c) => (c === uColor ? "1" : "0")).join("");
+  const match = lookupOLL1CornerFingerprint(fp15);
+  if (!match) return null;
+
+  const algCase = getAlgCaseById(match.caseId);
+  if (!algCase) return null;
+
+  const { preAuf, preAufLabel } = preAufFromOffset(match.auf);
+  return { algCase, auf: match.auf, preAuf, preAufLabel };
 }
 
 let eollTableCache: Map<string, RecognitionMatch> | null = null;

@@ -11,8 +11,6 @@ import {
   CELLS,
   decodeObservationToPartialZ2,
   matchPartialCube,
-  mergePartialCubes,
-  type PartialCubeZ2,
 } from "@/lib/vision/onnxCube";
 import type { CubeState54, FaceColor } from "@/types/cube";
 
@@ -103,20 +101,7 @@ describe("ONNX 24-orientation decoder and partial-cube OLL/PLL matcher", () => {
     }
   });
 
-  it("accumulates 2 opposite Yellow-corner glances to recognize all 57 Full OLLs with accurate preAuf", () => {
-    // Pick two opposite Yellow-corner hypotheses: one seeing F+R (Green+Orange in z2), one seeing B+L (Blue+Red in z2)
-    // In WCA, z2's (F, R) are WCA (F=22, L=40) and z2's (B, L) are WCA (B=49, R=13).
-    const hFR = CELLS.findIndex((cells) => {
-      const ctrs = [cells[4], cells[13], cells[22]];
-      return ctrs.includes(31) && ctrs.includes(22) && ctrs.includes(40);
-    });
-    const hBL = CELLS.findIndex((cells) => {
-      const ctrs = [cells[4], cells[13], cells[22]];
-      return ctrs.includes(31) && ctrs.includes(49) && ctrs.includes(13);
-    });
-    expect(hFR).toBeGreaterThanOrEqual(0);
-    expect(hBL).toBeGreaterThanOrEqual(0);
-
+  it("recognizes all 57 Full OLLs from a SINGLE glance at ANY of the 12 Yellow-corner views (no rotation needed)", () => {
     for (const c of getAlgCasesBySet("OLL", "full")) {
       const wcaState = alignCentersToHome(
         getStateFromMoves(`z2 ${invertMoves(c.algs[0])} z2`),
@@ -124,36 +109,93 @@ describe("ONNX 24-orientation decoder and partial-cube OLL/PLL matcher", () => {
       );
       const z2Setup = applyMoves(wcaState, "z2");
 
-      const obs1 = decodeObservationToPartialZ2(
-        simulateReaderProbs(wcaState, hFR),
-        ALL_INSIDE
-      )!;
-      const obs2 = decodeObservationToPartialZ2(
-        simulateReaderProbs(wcaState, hBL),
-        ALL_INSIDE
-      )!;
+      for (const h of YELLOW_CORNER_HYPOTHESES) {
+        const obs = decodeObservationToPartialZ2(
+          simulateReaderProbs(wcaState, h),
+          ALL_INSIDE
+        );
+        expect(obs, `decode failed for OLL ${c.id} h=${h}`).not.toBeNull();
 
-      const merged: PartialCubeZ2 = mergePartialCubes(obs1.partial, obs2.partial);
-      const match = matchPartialCube(merged, "OLL", "full", obs2.frontFace);
-      expect(match?.algCase.id, `OLL ${c.id}`).toBe(c.id);
+        const match = matchPartialCube(obs!.partial, "OLL", "full", obs!.frontFace);
+        expect(match?.algCase.id, `1-glance OLL ${c.id} h=${h}`).toBe(c.id);
 
-      const yToFront =
-        obs2.frontFace === "F"
-          ? ""
-          : obs2.frontFace === "R"
-            ? "y"
-            : obs2.frontFace === "B"
-              ? "y2"
-              : "y'";
-      const holdState = yToFront ? applyMoves(z2Setup, yToFront) : z2Setup;
-      const solved = applyMoves(
-        holdState,
-        `${match!.preAuf} ${match!.algCase.algs[0]}`.trim()
-      );
-      expect(
-        isOLLSolved(solved),
-        `OLL ${c.id} front=${obs2.frontFace} preAuf="${match!.preAuf}"`
-      ).toBe(true);
+        const yToFront =
+          obs!.frontFace === "F"
+            ? ""
+            : obs!.frontFace === "R"
+              ? "y"
+              : obs!.frontFace === "B"
+                ? "y2"
+                : "y'";
+        const holdState = yToFront ? applyMoves(z2Setup, yToFront) : z2Setup;
+        const solved = applyMoves(
+          holdState,
+          `${match!.preAuf} ${match!.algCase.algs[0]}`.trim()
+        );
+        expect(
+          isOLLSolved(solved),
+          `1-glance OLL ${c.id} h=${h} front=${obs!.frontFace} preAuf="${match!.preAuf}"`
+        ).toBe(true);
+      }
     }
+  });
+
+  it("classifies red/orange split-probability tiles accurately as non-yellow for OLL", () => {
+    // Take OLL 27 (Sune) and split probability on non-yellow side stickers (0.42 red + 0.44 orange, 0.01 yellow)
+    const sune = getAlgCasesBySet("OLL", "full").find((x) => x.id === "oll-27")!;
+    const wcaState = alignCentersToHome(
+      getStateFromMoves(`z2 ${invertMoves(sune.algs[0])} z2`),
+      "F"
+    );
+    const h = YELLOW_CORNER_HYPOTHESES[0];
+    const probs = simulateReaderProbs(wcaState, h);
+    const cells = CELLS[h];
+    for (let n = 0; n < 27; n++) {
+      // Leave centers high-confidence, split probability on all non-yellow non-center stickers
+      if (n === 4 || n === 13 || n === 22) continue;
+      if (wcaState[cells[n]] !== "D") {
+        probs[n * 7 + 0] = 0.03;
+        probs[n * 7 + 1] = 0.43; // Red
+        probs[n * 7 + 2] = 0.04;
+        probs[n * 7 + 3] = 0.01; // Yellow (very low!)
+        probs[n * 7 + 4] = 0.44; // Orange (split with red, both < 0.45!)
+        probs[n * 7 + 5] = 0.03;
+        probs[n * 7 + 6] = 0.02;
+      }
+    }
+
+    const obs = decodeObservationToPartialZ2(probs, ALL_INSIDE);
+    expect(obs).not.toBeNull();
+    const match = matchPartialCube(obs!.partial, "OLL", "full", obs!.frontFace);
+    expect(match?.algCase.id).toBe("oll-27");
+  });
+
+  it("treats white-glare confusion on U-layer Yellow tiles as Yellow in OLL mode", () => {
+    const sune = getAlgCasesBySet("OLL", "full").find((x) => x.id === "oll-27")!;
+    const wcaState = alignCentersToHome(
+      getStateFromMoves(`z2 ${invertMoves(sune.algs[0])} z2`),
+      "F"
+    );
+    const h = YELLOW_CORNER_HYPOTHESES[0];
+    const probs = simulateReaderProbs(wcaState, h);
+    const cells = CELLS[h];
+    // Simulate harsh glare on Yellow non-center tiles (White 0.48, Yellow 0.39)
+    for (let n = 0; n < 27; n++) {
+      if (n === 4 || n === 13 || n === 22) continue;
+      if (wcaState[cells[n]] === "D") {
+        probs[n * 7 + 0] = 0.48; // White glare
+        probs[n * 7 + 1] = 0.02;
+        probs[n * 7 + 2] = 0.02;
+        probs[n * 7 + 3] = 0.39; // Yellow
+        probs[n * 7 + 4] = 0.03;
+        probs[n * 7 + 5] = 0.03;
+        probs[n * 7 + 6] = 0.03;
+      }
+    }
+
+    const obs = decodeObservationToPartialZ2(probs, ALL_INSIDE);
+    expect(obs).not.toBeNull();
+    const match = matchPartialCube(obs!.partial, "OLL", "full", obs!.frontFace);
+    expect(match?.algCase.id).toBe("oll-27");
   });
 });

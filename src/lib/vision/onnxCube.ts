@@ -7,6 +7,7 @@ import {
   preAufFromOffset,
   recognizeScannedEOLL,
   recognizeScannedOLL,
+  recognizeScannedOLL1Corner,
   recognizeScannedPLL,
   type ScannedMatch,
 } from "@/lib/vision/recognize";
@@ -345,7 +346,15 @@ export function decodeObservationToPartialZ2(
         bestClass = c;
       }
     }
-    if (bestProb < minStickerProb) continue;
+    const pWhite = probs[n * 7 + 0];
+    const pYellow = probs[n * 7 + 3];
+    // For OLL, a tile split between e.g. Red (0.43) and Orange (0.44) is still 99% non-yellow,
+    // and a glared-out Yellow tile split between Yellow and White is still Yellow.
+    const confident =
+      bestProb >= minStickerProb ||
+      (bestClass !== 3 && pYellow <= 0.25) ||
+      ((bestClass === 3 || bestClass === 0) && pYellow + pWhite >= minStickerProb);
+    if (!confident) continue;
     const color = CLASS_TO_COLOR[bestClass];
     cellColors[n] = color;
     const z2Idx = WCA_TO_Z2_INDEX[cells[n]];
@@ -402,21 +411,28 @@ function readRow(
   return [a, b, c];
 }
 
+function rotateU9CW(u: readonly CubeColorName[], times: number): CubeColorName[] {
+  let cur = [...u];
+  for (let t = 0; t < times; t++) {
+    cur = [cur[6], cur[3], cur[0], cur[7], cur[4], cur[1], cur[8], cur[5], cur[2]];
+  }
+  return cur;
+}
+
 export function matchPartialCube(
   partial: PartialCubeZ2,
   mode: ScannerMode,
   lookMode: "full" | "2look",
   frontFace: SideFace | null
 ): ScannedMatch | null {
-  if (mode === "PLL") {
-    // Prefer the pair currently facing the camera so preAuf matches the user's current hold
-    const orderedPairs = frontFace
-      ? [
-          SIDE_PAIRS.find(([f]) => f === frontFace)!,
-          ...SIDE_PAIRS.filter(([f]) => f !== frontFace),
-        ]
-      : SIDE_PAIRS;
+  const orderedPairs = frontFace
+    ? [
+        SIDE_PAIRS.find(([f]) => f === frontFace)!,
+        ...SIDE_PAIRS.filter(([f]) => f !== frontFace),
+      ]
+    : SIDE_PAIRS;
 
+  if (mode === "PLL") {
     for (const [f, r] of orderedPairs) {
       const fRow = readRow(partial, SIDE_TOP_INDICES[f]);
       const rRow = readRow(partial, SIDE_TOP_INDICES[r]);
@@ -428,26 +444,45 @@ export function matchPartialCube(
     return null;
   }
 
-  // OLL mode
+  // OLL mode — after F2L is solved, White never appears on the U layer, so any "white"
+  // glare reading on U-layer tiles is treated as Yellow.
+  const ollColor = (c: CubeColorName): CubeColorName =>
+    c === "white" ? "yellow" : c;
+  const readOllRow = (
+    indices: readonly [number, number, number]
+  ): [CubeColorName, CubeColorName, CubeColorName] | null => {
+    const row = readRow(partial, indices);
+    return row ? [ollColor(row[0]), ollColor(row[1]), ollColor(row[2])] : null;
+  };
+
   const u9: CubeColorName[] = [];
   for (let i = 0; i < 9; i++) {
     const c = i === 4 ? "yellow" : partial[i];
     if (!c) return null;
-    u9.push(c);
+    u9.push(ollColor(c));
   }
 
-  const fRow = readRow(partial, SIDE_TOP_INDICES.F);
-  const rRow = readRow(partial, SIDE_TOP_INDICES.R);
-  const bRow = readRow(partial, SIDE_TOP_INDICES.B);
-  const lRow = readRow(partial, SIDE_TOP_INDICES.L);
+  // 2-Look EOLL check first when user is in 2-Look mode and edges are unoriented
+  if (lookMode === "2look") {
+    const yShift = frontFace ? SIDE_Y_SHIFT[frontFace] : 0;
+    const u9ForHold = rotateU9CW(u9, yShift);
+    const eoll = recognizeScannedEOLL(u9ForHold);
+    if (eoll) return eoll;
+  }
 
-  if (fRow && rRow && bRow && lRow) {
+  // Try full 21-sticker match if all 4 sides happen to be present
+  const fRowAll = readOllRow(SIDE_TOP_INDICES.F);
+  const rRowAll = readOllRow(SIDE_TOP_INDICES.R);
+  const bRowAll = readOllRow(SIDE_TOP_INDICES.B);
+  const lRowAll = readOllRow(SIDE_TOP_INDICES.L);
+
+  if (fRowAll && rRowAll && bRowAll && lRowAll) {
     const baseMatch = recognizeScannedOLL({
       u9,
-      frontTop3: fRow,
-      rightTop3: rRow,
-      backTop3: bRow,
-      leftTop3: lRow,
+      frontTop3: fRowAll,
+      rightTop3: rRowAll,
+      backTop3: bRowAll,
+      leftTop3: lRowAll,
       fromShot2Hold: false,
     });
     if (baseMatch) {
@@ -463,18 +498,14 @@ export function matchPartialCube(
     }
   }
 
-  if (lookMode === "2look") {
-    const eoll = recognizeScannedEOLL(u9);
-    if (eoll) {
-      const yShift = frontFace ? SIDE_Y_SHIFT[frontFace] : 0;
-      const effectiveAuf = ((eoll.auf + yShift) % 4) as 0 | 1 | 2 | 3;
-      const { preAuf, preAufLabel } = preAufFromOffset(effectiveAuf);
-      return {
-        algCase: eoll.algCase,
-        auf: effectiveAuf,
-        preAuf,
-        preAufLabel,
-      };
+  // Single-glance 1-corner OLL match (U0..8 + any 2 adjacent visible sides — uniquely identifies all 57 OLLs!)
+  for (const [f, r] of orderedPairs) {
+    const fRow = readOllRow(SIDE_TOP_INDICES[f]);
+    const rRow = readOllRow(SIDE_TOP_INDICES[r]);
+    if (fRow && rRow) {
+      const u9ForPair = rotateU9CW(u9, SIDE_Y_SHIFT[f]);
+      const match1 = recognizeScannedOLL1Corner(u9ForPair, fRow, rRow);
+      if (match1) return match1;
     }
   }
 

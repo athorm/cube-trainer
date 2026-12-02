@@ -24,16 +24,18 @@ import {
   SurfaceCard,
 } from "@/components/ui/primitives";
 import { useWebcam } from "@/hooks/useWebcam";
-import { invertMoves, isValidAlg } from "@/lib/cube/engine";
+import {
+  applyMoves,
+  getStateFromMoves,
+  invertMoves,
+  isValidAlg,
+} from "@/lib/cube/engine";
 import { db, upsertAlgPref } from "@/lib/db";
 import type { CubeColorName } from "@/lib/vision/color";
 import {
-  createEmptyPartialCube,
   decodeObservationToPartialZ2,
-  getObservedOllRegions,
   insideImage,
   matchPartialCube,
-  mergePartialCubes,
   type PartialCubeZ2,
   type Point,
   type SideFace,
@@ -139,15 +141,22 @@ function partialToPllStickers(
   };
 }
 
-function partialToOllStickers(partial: PartialCubeZ2): OllStickers {
-  const pick = (i: number, fallback: CubeColorName = "green"): CubeColorName =>
-    partial[i] ?? fallback;
+const AUF_MOVES = ["", "U", "U2", "U'"] as const;
+
+function ollStickersFromMatch(match: ScannedMatch): OllStickers {
+  const base = getStateFromMoves(invertMoves(match.algCase.algs[0]));
+  const state = AUF_MOVES[match.auf]
+    ? applyMoves(base, AUF_MOVES[match.auf])
+    : base;
+  const uColor = state[4];
+  const colorOf = (idx: number): CubeColorName =>
+    state[idx] === uColor ? "yellow" : "green";
   return {
-    u9: Array.from({ length: 9 }, (_, i) => (i === 4 ? "yellow" : pick(i))),
-    frontTop3: [pick(18), pick(19), pick(20)],
-    rightTop3: [pick(9), pick(10), pick(11)],
-    backTop3: [pick(45), pick(46), pick(47)],
-    leftTop3: [pick(36), pick(37), pick(38)],
+    u9: Array.from({ length: 9 }, (_, i) => colorOf(i)),
+    frontTop3: [colorOf(18), colorOf(19), colorOf(20)],
+    rightTop3: [colorOf(9), colorOf(10), colorOf(11)],
+    backTop3: [colorOf(45), colorOf(46), colorOf(47)],
+    leftTop3: [colorOf(36), colorOf(37), colorOf(38)],
   };
 }
 
@@ -171,13 +180,6 @@ export function ScannerView() {
     (CubeColorName | null)[] | null
   >(null);
   const [lockProgress, setLockProgress] = useState(0);
-  const [ollRegions, setOllRegions] = useState({
-    U: false,
-    F: false,
-    R: false,
-    B: false,
-    L: false,
-  });
   const [aiMatch, setAiMatch] = useState<ScannedMatch | null>(null);
   const [manualOverride, setManualOverride] = useState(false);
 
@@ -189,8 +191,7 @@ export function ScannerView() {
   const frameCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const cropCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const prevCornersRef = useRef<Point[] | null>(null);
-  const partialRef = useRef<PartialCubeZ2>(createEmptyPartialCube());
-  const trackerRef = useRef(new StabilityTracker(4));
+  const trackerRef = useRef(new StabilityTracker(3));
 
   const prefsList = useLiveQuery(() => db.algPrefs.toArray(), []) ?? EMPTY_PREFS;
   const prefById = useMemo(
@@ -221,9 +222,7 @@ export function ScannerView() {
 
   const resetScan = useCallback(() => {
     trackerRef.current.reset();
-    partialRef.current = createEmptyPartialCube();
     prevCornersRef.current = null;
-    setOllRegions({ U: false, F: false, R: false, B: false, L: false });
     setAiMatch(null);
     setManualOverride(false);
     setLockProgress(0);
@@ -321,55 +320,69 @@ export function ScannerView() {
                       setStatusNote(`Detected ${match.algCase.name}`);
                       trackerRef.current.markLocked(key, nowMs, 2500, true);
                       setLockProgress(0);
+                    } else if (!match) {
+                      const nextPll = partialToPllStickers(
+                        obs.partial,
+                        obs.frontFace
+                      );
+                      const solved =
+                        nextPll &&
+                        nextPll.frontTop3.every((c) => c === nextPll.frontTop3[0]) &&
+                        nextPll.rightTop3.every((c) => c === nextPll.rightTop3[0]);
+                      if (solved) {
+                        setStatusNote("Last layer looks solved — no PLL needed.");
+                      }
                     }
                   } else {
-                    setStatusNote("Show the Yellow face and two side faces.");
+                    setStatusNote("Show the Yellow top face and two side faces.");
                     setLockProgress(0);
                   }
                 } else {
-                  // OLL mode: accumulate Yellow-corner views from any angle automatically
+                  // OLL mode: single-glance recognition from Yellow top + any 2 adjacent sides
                   if (obs.seesYellowTop) {
-                    const merged = mergePartialCubes(
-                      partialRef.current,
-                      obs.partial
+                    const allYellowTop = [0, 1, 2, 3, 5, 6, 7, 8].every(
+                      (i) =>
+                        obs.partial[i] === "yellow" || obs.partial[i] === "white"
                     );
-                    partialRef.current = merged;
-                    const regions = getObservedOllRegions(merged);
-                    setOllRegions(regions);
-
-                    const match = matchPartialCube(
-                      merged,
-                      "OLL",
-                      lookMode,
-                      obs.frontFace
-                    );
-                    const key = match ? `${match.algCase.id}:${match.auf}` : "";
-                    const stab = trackerRef.current.pushFrame({
-                      key,
-                      valid: Boolean(match),
-                      nowMs,
-                    });
-                    setLockProgress(stab.progress);
-
-                    if (stab.locked && match) {
-                      setOllStickers(partialToOllStickers(merged));
-                      setAiMatch(match);
-                      setManualOverride(false);
-                      setStatusNote(`Detected ${match.algCase.name}`);
-                      trackerRef.current.markLocked(key, nowMs, 2500, true);
-                      setLockProgress(0);
-                    } else if (!match) {
-                      const missing = (["U", "F", "R", "B", "L"] as const).filter(
-                        (r) => !regions[r]
+                    if (allYellowTop) {
+                      setStatusNote(
+                        "Top face is already Yellow — switch to PLL to scan the last layer."
                       );
-                      if (missing.length > 0) {
+                      setLockProgress(0);
+                    } else {
+                      const match = matchPartialCube(
+                        obs.partial,
+                        "OLL",
+                        lookMode,
+                        obs.frontFace
+                      );
+                      const key = match ? `${match.algCase.id}:${match.auf}` : "";
+                      const stab = trackerRef.current.pushFrame({
+                        key,
+                        valid: Boolean(match),
+                        nowMs,
+                      });
+                      setLockProgress(stab.progress);
+
+                      if (stab.locked && match) {
+                        setOllStickers(ollStickersFromMatch(match));
+                        setAiMatch(match);
+                        setManualOverride(false);
+                        setStatusNote(`Detected ${match.algCase.name}`);
+                        trackerRef.current.markLocked(key, nowMs, 2500, true);
+                        setLockProgress(0);
+                      } else if (!match) {
                         setStatusNote(
-                          "Turn the cube to show the opposite two side faces."
+                          obs.frontFace
+                            ? "Hold steady with Yellow on top — reading OLL pattern..."
+                            : "Show the Yellow top face and two adjacent side faces."
                         );
                       }
                     }
                   } else {
-                    setStatusNote("Tilt cube so the Yellow top face is visible.");
+                    setStatusNote(
+                      "Tilt cube so the Yellow top face and two side faces are visible."
+                    );
                     setLockProgress(0);
                   }
                 }
@@ -463,7 +476,7 @@ export function ScannerView() {
             }}
             options={[
               { value: "PLL", label: "PLL · 1 glance" },
-              { value: "OLL", label: "OLL · 2 glances" },
+              { value: "OLL", label: "OLL · 1 glance" },
             ]}
           />
 
@@ -538,7 +551,7 @@ export function ScannerView() {
             )}
           </div>
 
-          {/* Camera controls & OLL side coverage */}
+          {/* Camera controls */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               {webcam.status === "active" ? (
@@ -564,23 +577,6 @@ export function ScannerView() {
                 </ActionButton>
               )}
             </div>
-
-            {mode === "OLL" && webcam.status === "active" && (
-              <div className="flex items-center gap-1.5 text-[11px] font-mono">
-                {(["U", "F", "R", "B", "L"] as const).map((r) => (
-                  <span
-                    key={r}
-                    className={`px-1.5 py-0.5 rounded border ${
-                      ollRegions[r]
-                        ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
-                        : "bg-zinc-900 text-zinc-500 border-white/10"
-                    }`}
-                  >
-                    {r}
-                  </span>
-                ))}
-              </div>
-            )}
 
             {webcam.devices.length > 1 && (
               <select
