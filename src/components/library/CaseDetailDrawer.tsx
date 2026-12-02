@@ -78,11 +78,11 @@ export function CaseDetailDrawer({
       role="dialog"
       aria-modal="true"
       aria-label={algCase.name}
-      className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[2px]"
+      className="anim-backdrop fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[2px]"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md h-full bg-[#0e0e12] border-l border-white/10 p-6 overflow-y-auto flex flex-col gap-5"
+        className="anim-drawer w-full max-w-md h-full bg-[#0e0e12] border-l border-white/10 p-6 overflow-y-auto flex flex-col gap-5 shadow-[-16px_0_40px_rgba(0,0,0,0.55)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
@@ -101,7 +101,7 @@ export function CaseDetailDrawer({
 
         {/* Single live 3D player (CFOP yellow-top via z2) */}
         <div className="surface-inset rounded-xl p-3 space-y-3">
-          <div className="h-[240px] w-full">
+          <div className="h-[300px] w-full">
             <TwistyPlayer
               alg={activeAlg}
               setupAlg={setupAlg}

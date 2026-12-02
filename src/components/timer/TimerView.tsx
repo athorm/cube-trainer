@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Check, Copy, RefreshCw, Trash2 } from "lucide-react";
+import { Check, Copy, Eye, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { TwistyPlayer } from "@/components/cube/TwistyPlayer";
+import { LiveAlgGuidePanel } from "@/components/timer/LiveAlgGuidePanel";
+import { ScrambleVerifyModal } from "@/components/timer/ScrambleVerifyModal";
 import { SessionBar } from "@/components/timer/SessionBar";
 import { SolveList } from "@/components/timer/SolveList";
 import {
@@ -40,6 +42,10 @@ export function TimerView() {
 
   const [scramble, setScramble] = useState("");
   const [copied, setCopied] = useState(false);
+  const [verifyOpen, setVerifyOpen] = useState(false);
+  const [scrambleVerified, setScrambleVerified] = useState(false);
+  const [liveGuideEnabled, setLiveGuideEnabled] = useState(false);
+  const [guideResetKey, setGuideResetKey] = useState(0);
 
   const sessions =
     useLiveQuery(() => db.sessions.orderBy("createdAt").toArray(), []) ??
@@ -77,6 +83,7 @@ export function TimerView() {
   const loadNewScramble = useCallback(async () => {
     const next = await generateScramble333();
     setScramble(next);
+    setScrambleVerified(false);
   }, []);
 
   useEffect(() => {
@@ -93,16 +100,17 @@ export function TimerView() {
         timeMs,
         penalty,
         scramble,
+        verified: scrambleVerified || undefined,
       });
       await loadNewScramble();
     },
-    [loadNewScramble, scramble]
+    [loadNewScramble, scramble, scrambleVerified]
   );
 
   const timer = useTimerMachine({
     holdMs: timerHoldMs,
     inspectionEnabled,
-    enabled: Boolean(effectiveSessionId),
+    enabled: Boolean(effectiveSessionId) && !verifyOpen,
     onComplete: (res) => {
       void handleComplete(res);
     },
@@ -113,6 +121,13 @@ export function TimerView() {
     timer.phase === "inspection" ||
     timer.phase === "inspection_holding" ||
     timer.phase === "inspection_ready";
+
+  // Clear previous solve's detected OLL/PLL alg automatically when a new solve starts
+  useEffect(() => {
+    if (isRunning) {
+      setGuideResetKey((k) => k + 1);
+    }
+  }, [isRunning]);
 
   const lastSolve = solves.length > 0 ? solves[solves.length - 1] : null;
   const stats = useMemo(() => computeSessionStats(solves), [solves]);
@@ -183,6 +198,33 @@ export function TimerView() {
             {inspectionEnabled && (
               <StatusBadge tone="amber">15s inspection</StatusBadge>
             )}
+            {scrambleVerified && (
+              <StatusBadge tone="emerald">Verified</StatusBadge>
+            )}
+            <ActionButton
+              size="sm"
+              variant={liveGuideEnabled ? "primary" : "default"}
+              aria-pressed={liveGuideEnabled}
+              onClick={(e) => {
+                setLiveGuideEnabled((v) => !v);
+                e.currentTarget.blur();
+              }}
+            >
+              <Eye className="h-3.5 w-3.5" />
+              <span>Live guide</span>
+            </ActionButton>
+            <ActionButton
+              size="sm"
+              variant={scrambleVerified ? "ghost" : "default"}
+              disabled={!scramble || isRunning || isInspecting}
+              onClick={(e) => {
+                setVerifyOpen(true);
+                e.currentTarget.blur();
+              }}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>Verify</span>
+            </ActionButton>
             <ActionButton
               size="sm"
               onClick={(e) => {
@@ -287,6 +329,16 @@ export function TimerView() {
             </span>
           )}
         </div>
+
+        {liveGuideEnabled && (
+          <div className="mt-5 w-full flex justify-center select-text">
+            <LiveAlgGuidePanel
+              active={liveGuideEnabled}
+              paused={verifyOpen}
+              resetKey={guideResetKey}
+            />
+          </div>
+        )}
       </section>
 
       {/* Bottom workspace: Solves list, Session stats, Scramble preview */}
@@ -295,11 +347,11 @@ export function TimerView() {
           isRunning ? "opacity-10 pointer-events-none" : "opacity-100"
         }`}
       >
-        <div className="lg:col-span-5">
+        <div className="lg:col-span-4">
           <SolveList solves={solves} />
         </div>
 
-        <SurfaceCard className="lg:col-span-4 p-4 flex flex-col justify-between h-[280px]">
+        <SurfaceCard className="lg:col-span-4 p-4 flex flex-col justify-between h-[310px]">
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-medium text-zinc-300">Session stats</h2>
             <span className="font-mono text-xs text-zinc-500 tabular-nums">
@@ -356,7 +408,7 @@ export function TimerView() {
           </table>
         </SurfaceCard>
 
-        <SurfaceCard className="lg:col-span-3 p-4 flex flex-col justify-between h-[280px]">
+        <SurfaceCard className="lg:col-span-4 p-4 flex flex-col justify-between h-[310px]">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-xs font-medium text-zinc-300">Preview</h2>
             <SegmentedControl<ScramblePreviewMode>
@@ -385,6 +437,14 @@ export function TimerView() {
           </div>
         </SurfaceCard>
       </section>
+
+      <ScrambleVerifyModal
+        open={verifyOpen}
+        scramble={scramble}
+        onVerified={() => setScrambleVerified(true)}
+        onMismatch={() => setScrambleVerified(false)}
+        onClose={() => setVerifyOpen(false)}
+      />
     </div>
   );
 }

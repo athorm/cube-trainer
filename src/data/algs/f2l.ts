@@ -57,5 +57,5 @@ export const F2L_CASES: AlgCase[] = [
   { id: "f2l-38", set: "F2L", name: "F2L 38", group: "Both in Slot", algs: ["R U' R' U' R U R' U2 R U' R'"] },
   { id: "f2l-39", set: "F2L", name: "F2L 39", group: "Both in Slot", algs: ["R U' R' U R U2 R' U R U' R'"] },
   { id: "f2l-40", set: "F2L", name: "F2L 40", group: "Both in Slot", algs: ["R U' R' F' L' U2 L F"] },
-  { id: "f2l-41", set: "F2L", name: "F2L 41", group: "Both in Slot", algs: ["R U R' U' R U' R' U2 y' R' U' R"] },
+  { id: "f2l-41", set: "F2L", name: "F2L 41", group: "Both in Slot", algs: ["R U' R' U' R U' R' U y' R' U' R"] },
 ];

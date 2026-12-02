@@ -15,6 +15,17 @@ test.describe("CubeLens Phases 0-1 smoke suite", () => {
     await expect(scramble).toBeVisible();
     await expect(scramble).not.toHaveText("Generating scramble...");
     await expect(page.getByTestId("timer-display")).toHaveText("0.00");
+
+    // Collapsible sidebar toggles to full screen and back cleanly
+    await page.getByRole("button", { name: "Collapse sidebar" }).click();
+    await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
+    await page.getByRole("button", { name: "Expand sidebar" }).click();
+
+    // Custom dark session dropdown opens listbox cleanly (no native OS select)
+    await page.getByRole("combobox", { name: "Active session" }).click();
+    await expect(page.getByRole("listbox", { name: "Active session" })).toBeVisible();
+    await page.keyboard.press("Escape");
+
     expect(errors).toEqual([]);
   });
 
@@ -104,13 +115,23 @@ test.describe("CubeLens Phases 0-1 smoke suite", () => {
   });
 
   test("Stats and Settings routes load cleanly", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (err) => errors.push(err.message));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+
     await page.goto("/stats");
     await expect(page.getByRole("heading", { name: "Stats" })).toBeVisible();
     await page.goto("/settings");
     await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+    // Toggle custom 3D cube style between Stickerless and Stickered
+    await page.getByRole("radio", { name: "Stickered", exact: true }).click();
+    await page.getByRole("radio", { name: "Stickerless", exact: true }).click();
+    expect(errors).toEqual([]);
   });
 
-  test("Alg Scanner navigates cleanly and recognizes PLL and OLL via tap-to-fix tiles", async ({
+  test("Alg Scanner navigates cleanly and switches Auto, PLL, OLL, and F2L modes", async ({
     page,
   }) => {
     const errors: string[] = [];
@@ -122,25 +143,57 @@ test.describe("CubeLens Phases 0-1 smoke suite", () => {
     await page.goto("/");
     await page.getByRole("link", { name: "Alg Scanner" }).click();
     await expect(page.getByRole("heading", { name: "Alg Scanner" })).toBeVisible();
+    await expect(page.getByText("Ready to scan")).toBeVisible();
 
-    // PLL: tap F1 twice (green->orange->blue) and R1 twice (orange->blue->red) -> H Perm
-    await page.getByTestId("pll-tile-F1").click();
-    await page.getByTestId("pll-tile-F1").click();
-    await page.getByTestId("pll-tile-R1").click();
-    await page.getByTestId("pll-tile-R1").click();
+    await page.getByRole("radio", { name: "PLL", exact: true }).click();
+    await page.getByRole("radio", { name: "OLL", exact: true }).click();
+    await page.getByRole("radio", { name: "F2L", exact: true }).click();
+    await page.getByRole("radio", { name: "Auto · OLL/PLL", exact: true }).click();
 
-    await expect(page.getByTestId("scanner-case-name")).toHaveText("H Perm");
-    await expect(page.getByTestId("scanner-alg")).toContainText("M2 U M2");
+    expect(errors).toEqual([]);
+  });
 
-    // OLL: switch mode and tap U6, F2, R2, B2 -> OLL 27 (Sune)
-    await page.getByRole("radio", { name: "OLL · 1 glance" }).click();
-    await page.getByTestId("oll-tile-U6").click();
-    await page.getByTestId("oll-tile-F2").click();
-    await page.getByTestId("oll-tile-R2").click();
-    await page.getByTestId("oll-tile-B2").click();
+  test("Timer Verify modal blocks Spacebar timer arming and closes cleanly without console errors", async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (err) => errors.push(err.message));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
 
-    await expect(page.getByTestId("scanner-case-name")).toHaveText("OLL 27 (Sune)");
-    await expect(page.getByTestId("scanner-alg")).toContainText("R U R' U R U2 R'");
+    await page.goto("/");
+    await expect(page.getByTestId("scramble-display")).not.toHaveText(
+      "Generating scramble..."
+    );
+
+    await page.getByRole("button", { name: "Verify" }).click();
+    const dialog = page.getByRole("dialog", { name: "Verify scramble" });
+    await expect(dialog).toBeVisible();
+
+    // Holding Spacebar while Verify modal is open must NOT arm or start the timer
+    await page.keyboard.down("Space");
+    await page.waitForTimeout(360);
+    await page.keyboard.up("Space");
+    await expect(page.getByTestId("timer-display")).toHaveText("0.00");
+
+    // Escape closes modal cleanly
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+
+    // Toggle Live guide on Timer: panel stays visible while timer runs via Spacebar
+    const liveGuideBtn = page.getByRole("button", { name: "Live guide", exact: true });
+    await liveGuideBtn.click();
+    await expect(page.getByTestId("live-alg-guide")).toBeVisible();
+    await page.keyboard.down("Space");
+    await page.waitForTimeout(360);
+    await page.keyboard.up("Space");
+    await page.waitForTimeout(150);
+    await expect(page.getByTestId("live-alg-guide")).toBeVisible();
+    await page.keyboard.press("Space");
+    await liveGuideBtn.click();
+    await expect(page.getByTestId("live-alg-guide")).toBeHidden();
+
     expect(errors).toEqual([]);
   });
 });

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Check, Pencil, Plus, Trash2, X } from "lucide-react";
-import { ActionButton } from "@/components/ui/primitives";
+import { ActionButton, CustomSelect } from "@/components/ui/primitives";
 import { createSession, deleteSession, renameSession } from "@/lib/db";
 import type { Session } from "@/types/cube";
 
@@ -63,25 +63,15 @@ export function SessionBar({
     <div className="flex flex-wrap items-center gap-2">
       {mode === "idle" ? (
         <>
-          <label htmlFor="session-select" className="sr-only">
-            Active session
-          </label>
-          <select
+          <CustomSelect
             id="session-select"
+            ariaLabel="Active session"
             value={activeSessionId}
             disabled={disabled}
-            onChange={(e) => {
-              onSelectSession(e.target.value);
-              e.currentTarget.blur();
-            }}
-            className="h-8 rounded-lg bg-zinc-900/90 border border-white/10 px-2.5 text-xs font-medium text-zinc-200 focus:outline-none focus:border-white/25"
-          >
-            {sessions.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
+            onChange={onSelectSession}
+            options={sessions.map((s) => ({ value: s.id, label: s.name }))}
+            className="min-w-[110px]"
+          />
 
           <ActionButton
             size="sm"

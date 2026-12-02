@@ -365,7 +365,7 @@ export function TrainerView() {
 
               {revealed && (
                 <SurfaceCard className="p-5 grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
-                  <div className="md:col-span-5 h-[220px] surface-inset rounded-xl p-2">
+                  <div className="md:col-span-5 h-[290px] surface-inset rounded-xl p-2">
                     <TwistyPlayer
                       alg={activeAlg}
                       setupAlg={invertMoves(activeAlg)}

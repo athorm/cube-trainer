@@ -2,9 +2,9 @@
 
 import { useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Copy, Download, Search, Trash2 } from "lucide-react";
+import { Copy, Download, Search, ShieldCheck, Trash2 } from "lucide-react";
 import { TrendChartSvg } from "@/components/stats/TrendChartSvg";
-import { ActionButton, SurfaceCard } from "@/components/ui/primitives";
+import { ActionButton, CustomSelect, SurfaceCard } from "@/components/ui/primitives";
 import {
   db,
   deleteSolve,
@@ -77,22 +77,19 @@ export function StatsView() {
         <h1 className="text-xl font-semibold text-zinc-100">Stats</h1>
 
         <div className="flex items-center gap-2.5">
-          <label htmlFor="stats-session-filter" className="sr-only">
-            Filter by session
-          </label>
-          <select
+          <CustomSelect
             id="stats-session-filter"
+            ariaLabel="Filter by session"
+            size="md"
+            align="right"
             value={sessionFilter}
-            onChange={(e) => setSessionFilter(e.target.value)}
-            className="h-9 rounded-lg bg-zinc-900/90 border border-white/10 px-3 text-xs text-zinc-200 focus:outline-none focus:border-white/25"
-          >
-            <option value="all">All sessions</option>
-            {sessions.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
+            onChange={setSessionFilter}
+            options={[
+              { value: "all", label: "All sessions" },
+              ...sessions.map((s) => ({ value: s.id, label: s.name })),
+            ]}
+            className="min-w-[130px]"
+          />
 
           <ActionButton size="sm" onClick={() => void handleExport()}>
             <Download className="h-3.5 w-3.5" />
@@ -181,7 +178,15 @@ export function StatsView() {
                 {tableSolves.map((s) => (
                   <tr key={s.id} className="hover:bg-white/[0.02]">
                     <td className="py-2.5 px-4 font-mono font-medium tabular-nums text-zinc-100 whitespace-nowrap">
-                      {formatTimeMs(effectiveTimeMs(s), { penalty: s.penalty })}
+                      <span className="inline-flex items-center gap-1.5">
+                        <span>{formatTimeMs(effectiveTimeMs(s), { penalty: s.penalty })}</span>
+                        {s.verified && (
+                          <ShieldCheck
+                            className="h-3.5 w-3.5 text-emerald-400 shrink-0"
+                            aria-label="Verified scramble"
+                          />
+                        )}
+                      </span>
                     </td>
                     <td className="py-2.5 px-4 text-zinc-400 whitespace-nowrap">
                       {new Date(s.createdAt).toLocaleString()}

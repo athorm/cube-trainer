@@ -1,17 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { getAlgCasesBySet, PLL_CASES } from "@/data/algs";
+import { F2L_CASES, getAlgCasesBySet, PLL_CASES } from "@/data/algs";
 import {
   applyMoves,
   getStateFromMoves,
   invertMoves,
+  isF2LSolved,
   isOLLSolved,
   isPLLSolvedUpToAUF,
 } from "@/lib/cube/engine";
+import { CubeAccumulator } from "@/lib/vision/accumulator";
 import {
+  canAdvanceAutoStage,
   CELLS,
+  classifyAutoStage,
   decodeObservationToPartialZ2,
+  matchAutoLastLayer,
   matchPartialCube,
+  type SideFace,
 } from "@/lib/vision/onnxCube";
+import { recognizeScannedF2L } from "@/lib/vision/recognize";
 import type { CubeState54, FaceColor } from "@/types/cube";
 
 const WCA_FACE_INDEX: Record<FaceColor, number> = {
@@ -197,5 +204,203 @@ describe("ONNX 24-orientation decoder and partial-cube OLL/PLL matcher", () => {
     expect(obs).not.toBeNull();
     const match = matchPartialCube(obs!.partial, "OLL", "full", obs!.frontFace);
     expect(match?.algCase.id).toBe("oll-27");
+  });
+
+  it("recognizes all 41 F2L cases across all 4 slots and 12 Yellow-corner views (1-glance front, 2-glance back)", () => {
+    const OPPOSITE_SIDE: Record<SideFace, SideFace> = {
+      F: "B",
+      R: "L",
+      B: "F",
+      L: "R",
+    };
+
+    // Group the 12 Yellow-corner hypotheses by which frontFace they expose
+    const hypByFront: Record<SideFace, number[]> = { F: [], R: [], B: [], L: [] };
+    const solvedWca = getStateFromMoves("");
+    for (const h of YELLOW_CORNER_HYPOTHESES) {
+      const obs = decodeObservationToPartialZ2(
+        simulateReaderProbs(solvedWca, h),
+        ALL_INSIDE
+      );
+      if (obs?.frontFace) hypByFront[obs.frontFace].push(h);
+    }
+
+    let oneGlanceCount = 0;
+    let twoGlanceCount = 0;
+
+    for (const c of F2L_CASES) {
+      for (const ySetup of ["", "y", "y2", "y'"] as const) {
+        // Set up case `c` in z2 (Yellow U) rotated by ySetup: the unsolved slot is at FR in `holdState`
+        const holdState = getStateFromMoves(
+          `z2 ${ySetup} ${invertMoves(c.algs[0])}`.trim()
+        );
+        // Align centers to canonical WCA (White=U, Green=F) to simulate the physical cube
+        const wcaState = alignCentersToHome(applyMoves(holdState, "z2"), "F");
+        // Find which canonical z2 SideFace corresponds to `holdState`'s Front center (`holdState[22]`)
+        const z2Aligned = applyMoves(wcaState, "z2");
+        const slot = (
+          [
+            ["F", 22],
+            ["R", 13],
+            ["B", 49],
+            ["L", 40],
+          ] as const
+        ).find(([, idx]) => z2Aligned[idx] === holdState[22])![0];
+
+        for (const h of hypByFront[slot]) {
+          const acc = new CubeAccumulator();
+          const probs1 = simulateReaderProbs(wcaState, h);
+          let frame1 = null;
+          for (let k = 0; k < 3; k++) {
+            frame1 = acc.pushFrame(probs1, ALL_INSIDE);
+          }
+          expect(frame1?.frontFace).toBe(slot);
+
+          let res = recognizeScannedF2L(acc.getStateZ2(), slot);
+          if (res.status === "need_back_glimpse") {
+            twoGlanceCount += 1;
+            const oppH = hypByFront[OPPOSITE_SIDE[slot]][0];
+            const probs2 = simulateReaderProbs(wcaState, oppH);
+            for (let k = 0; k < 3; k++) {
+              acc.pushFrame(probs2, ALL_INSIDE);
+            }
+            res = recognizeScannedF2L(acc.getStateZ2(), slot);
+          } else {
+            oneGlanceCount += 1;
+          }
+
+          expect(res.status, `F2L ${c.id} slot=${slot} h=${h}`).toBe("matched");
+          if (res.status === "matched") {
+            expect(res.match.algCase.id, `F2L ${c.id} slot=${slot} h=${h}`).toBe(c.id);
+            const solved = applyMoves(
+              holdState,
+              `${res.match.preAuf} ${res.match.algCase.algs[0]}`.trim()
+            );
+            expect(
+              isF2LSolved(solved),
+              `F2L ${c.id} slot=${slot} preAuf="${res.match.preAuf}"`
+            ).toBe(true);
+          }
+        }
+      }
+    }
+
+    // Both 1-glance fast path and 2-glance back-glimpse path must be exercised
+    expect(oneGlanceCount).toBeGreaterThan(0);
+    expect(twoGlanceCount).toBeGreaterThan(0);
+  });
+
+  it("reports solved FR slot and trapped-in-other-slot F2L states cleanly", () => {
+    const solvedWca = getStateFromMoves("");
+    const accSolved = new CubeAccumulator();
+    for (let k = 0; k < 3; k++) {
+      accSolved.pushFrame(simulateReaderProbs(solvedWca, YELLOW_CORNER_HYPOTHESES[0]), ALL_INSIDE);
+    }
+    const obsSolved = decodeObservationToPartialZ2(
+      simulateReaderProbs(solvedWca, YELLOW_CORNER_HYPOTHESES[0]),
+      ALL_INSIDE
+    )!;
+    expect(recognizeScannedF2L(accSolved.getStateZ2(), obsSolved.frontFace!).status).toBe(
+      "solved"
+    );
+
+    // Move the FR corner into the FL (DFL) slot via R U R' U' (to UFR) + L' U L (into DFL)
+    const trappedWca = alignCentersToHome(
+      getStateFromMoves("z2 R U R' U' L' U L z2"),
+      "F"
+    );
+    const accTrapped = new CubeAccumulator();
+    const fHyps = YELLOW_CORNER_HYPOTHESES.filter(
+      (h) =>
+        decodeObservationToPartialZ2(simulateReaderProbs(trappedWca, h), ALL_INSIDE)
+          ?.frontFace === "F"
+    );
+    for (let k = 0; k < 3; k++) {
+      accTrapped.pushFrame(simulateReaderProbs(trappedWca, fHyps[0]), ALL_INSIDE);
+    }
+    // Check across all 6 faces (or 1 glance if U0/U1/U3 already rule out back)
+    const bHyps = YELLOW_CORNER_HYPOTHESES.filter(
+      (h) =>
+        decodeObservationToPartialZ2(simulateReaderProbs(trappedWca, h), ALL_INSIDE)
+          ?.frontFace === "B"
+    );
+    for (let k = 0; k < 3; k++) {
+      accTrapped.pushFrame(simulateReaderProbs(trappedWca, bHyps[0]), ALL_INSIDE);
+    }
+    expect(recognizeScannedF2L(accTrapped.getStateZ2(), "F").status).toBe(
+      "not_in_u_or_fr"
+    );
+  });
+
+  it("auto-detects OLL vs PLL vs solved in one glance without manual mode switching", () => {
+    const h = YELLOW_CORNER_HYPOTHESES[0];
+
+    // All 57 OLLs -> auto-detected as stage "OLL"
+    for (const c of getAlgCasesBySet("OLL", "full")) {
+      const wcaState = alignCentersToHome(
+        getStateFromMoves(`z2 ${invertMoves(c.algs[0])} z2`),
+        "F"
+      );
+      const obs = decodeObservationToPartialZ2(simulateReaderProbs(wcaState, h), ALL_INSIDE)!;
+      const auto = matchAutoLastLayer(obs.partial, "full", obs.frontFace);
+      expect(auto.status, `Auto OLL ${c.id}`).toBe("matched");
+      if (auto.status === "matched") {
+        expect(auto.stage).toBe("OLL");
+        expect(auto.match.algCase.id).toBe(c.id);
+      }
+    }
+
+    // All 21 PLLs -> auto-detected as stage "PLL"
+    for (const c of PLL_CASES) {
+      const wcaState = alignCentersToHome(
+        getStateFromMoves(`z2 ${invertMoves(c.algs[0])} z2`),
+        "F"
+      );
+      const obs = decodeObservationToPartialZ2(simulateReaderProbs(wcaState, h), ALL_INSIDE)!;
+      const auto = matchAutoLastLayer(obs.partial, "full", obs.frontFace);
+      expect(auto.status, `Auto PLL ${c.id}`).toBe("matched");
+      if (auto.status === "matched") {
+        expect(auto.stage).toBe("PLL");
+        expect(auto.match.algCase.id).toBe(c.id);
+      }
+    }
+
+    // Solved cube -> "solved"
+    const solvedObs = decodeObservationToPartialZ2(
+      simulateReaderProbs(getStateFromMoves(""), h),
+      ALL_INSIDE
+    )!;
+    expect(matchAutoLastLayer(solvedObs.partial, "full", solvedObs.frontFace).status).toBe(
+      "solved"
+    );
+  });
+
+  it("enforces one-way stage progression (EOLL -> OLL -> PLL -> SOLVED) so mid-alg turns never overwrite a locked alg", () => {
+    expect(classifyAutoStage("OLL", "2-Look EOLL")).toBe("EOLL");
+    expect(classifyAutoStage("OLL", "OCLL")).toBe("OLL");
+    expect(classifyAutoStage("PLL", "Adjacent Corner Swap")).toBe("PLL");
+
+    // Unlocked accepts EOLL/OLL/PLL, ignores SOLVED
+    expect(canAdvanceAutoStage(null, "EOLL")).toBe(true);
+    expect(canAdvanceAutoStage(null, "OLL")).toBe(true);
+    expect(canAdvanceAutoStage(null, "PLL")).toBe(true);
+    expect(canAdvanceAutoStage(null, "SOLVED")).toBe(false);
+
+    // Locked on EOLL: blocks random EOLL swaps, allows advancing to OLL/PLL/SOLVED
+    expect(canAdvanceAutoStage("EOLL", "EOLL")).toBe(false);
+    expect(canAdvanceAutoStage("EOLL", "OLL")).toBe(true);
+    expect(canAdvanceAutoStage("EOLL", "PLL")).toBe(true);
+
+    // Locked on OLL: blocks random OLL/EOLL mid-alg shapes, allows advancing to PLL/SOLVED
+    expect(canAdvanceAutoStage("OLL", "EOLL")).toBe(false);
+    expect(canAdvanceAutoStage("OLL", "OLL")).toBe(false);
+    expect(canAdvanceAutoStage("OLL", "PLL")).toBe(true);
+    expect(canAdvanceAutoStage("OLL", "SOLVED")).toBe(true);
+
+    // Locked on PLL: blocks ALL OLL/PLL mid-alg shapes, only unlocks on SOLVED
+    expect(canAdvanceAutoStage("PLL", "EOLL")).toBe(false);
+    expect(canAdvanceAutoStage("PLL", "OLL")).toBe(false);
+    expect(canAdvanceAutoStage("PLL", "PLL")).toBe(false);
+    expect(canAdvanceAutoStage("PLL", "SOLVED")).toBe(true);
   });
 });

@@ -46,9 +46,9 @@ export const SKELETON: readonly (readonly [number, number])[] = [
   [6, 5],
 ] as const;
 
-const FACES_ORDER: readonly FaceColor[] = ["U", "R", "F", "D", "L", "B"];
+export const FACES_ORDER: readonly FaceColor[] = ["U", "R", "F", "D", "L", "B"];
 // reader-3.onnx output class order: "URFDLBx" -> WCA colors
-const CLASS_TO_COLOR: readonly CubeColorName[] = [
+export const CLASS_TO_COLOR: readonly CubeColorName[] = [
   "white", // 0 = U
   "red", // 1 = R
   "green", // 2 = F
@@ -146,7 +146,7 @@ export const CELLS: readonly (readonly number[])[] = buildHypotheses().map(
  * Exact lookup: WCA facelet index (0..53) -> z2 (Yellow-on-U) facelet index (0..53).
  * Derived directly from z2 3D rotation `(x, y, z) -> (-x, -y, z)`.
  */
-const WCA_TO_Z2_INDEX: readonly number[] = FACELETS.map(([p, n]) => {
+export const WCA_TO_Z2_INDEX: readonly number[] = FACELETS.map(([p, n]) => {
   const rp: V3 = [-p[0], -p[1], p[2]];
   const rn: V3 = [-n[0], -n[1], n[2]];
   return FACELET_INDEX.get(coordKey(rp, rn))!;
@@ -222,6 +222,20 @@ function faceWindings(kp: readonly Point[]): number[] {
     }
     return area / 2;
   });
+}
+
+/**
+ * Returns true when all 3 projected visible faces have balanced screen area
+ * (rejects grazing oblique angles during fast cube rotation where colors distort).
+ */
+export function hasBalancedFaceAreas(
+  kp: readonly Point[],
+  minRatio = 0.25
+): boolean {
+  const areas = faceWindings(kp).map(Math.abs);
+  const maxArea = Math.max(...areas);
+  if (maxArea <= 0) return false;
+  return Math.min(...areas) >= minRatio * maxArea;
 }
 
 export function cubeShaped(kp: readonly Point[], twoFaces = false): boolean {
@@ -497,4 +511,88 @@ export function matchPartialCube(
   }
 
   return null;
+}
+
+export type AutoLastLayerResult =
+  | { status: "matched"; stage: "OLL" | "PLL"; match: ScannedMatch }
+  | { status: "solved" }
+  | { status: "none" };
+
+const SIDE_COLORS = new Set<CubeColorName>(["green", "orange", "blue", "red"]);
+
+/**
+ * Automatically determines whether the cube is on OLL, PLL, or solved from ONE Yellow-corner glance:
+ * - If all 9 U stickers are Yellow (or White glare) -> matches PLL (or reports solved).
+ * - If any U sticker is non-Yellow -> matches OLL (Full or 2-Look).
+ */
+export function matchAutoLastLayer(
+  partial: PartialCubeZ2,
+  lookMode: "full" | "2look",
+  frontFace: SideFace | null
+): AutoLastLayerResult {
+  let allYellowTop = true;
+  for (let i = 0; i < 9; i++) {
+    if (i === 4) continue;
+    const c = partial[i];
+    if (!c) return { status: "none" };
+    if (c !== "yellow" && c !== "white") {
+      allYellowTop = false;
+    }
+  }
+
+  if (allYellowTop) {
+    const pllMatch = matchPartialCube(partial, "PLL", lookMode, frontFace);
+    if (pllMatch) {
+      return { status: "matched", stage: "PLL", match: pllMatch };
+    }
+    if (frontFace) {
+      const pair = SIDE_PAIRS.find(([f]) => f === frontFace);
+      if (pair) {
+        const fRow = readRow(partial, SIDE_TOP_INDICES[pair[0]]);
+        const rRow = readRow(partial, SIDE_TOP_INDICES[pair[1]]);
+        const solved =
+          fRow &&
+          rRow &&
+          SIDE_COLORS.has(fRow[0]) &&
+          SIDE_COLORS.has(rRow[0]) &&
+          fRow[0] !== rRow[0] &&
+          fRow.every((c) => c === fRow[0]) &&
+          rRow.every((c) => c === rRow[0]);
+        if (solved) return { status: "solved" };
+      }
+    }
+    return { status: "none" };
+  }
+
+  const ollMatch = matchPartialCube(partial, "OLL", lookMode, frontFace);
+  if (ollMatch) {
+    return { status: "matched", stage: "OLL", match: ollMatch };
+  }
+  return { status: "none" };
+}
+
+export type AutoGuideStage = "EOLL" | "OLL" | "PLL";
+
+export function classifyAutoStage(
+  stage: "OLL" | "PLL",
+  group: string
+): AutoGuideStage {
+  if (stage === "PLL") return "PLL";
+  return group === "2-Look EOLL" ? "EOLL" : "OLL";
+}
+
+/**
+ * One-way progression gate for hands-free live solving:
+ * Holds a locked OLL/PLL steady while the user turns the cube mid-algorithm, only advancing
+ * forward along EOLL -> OLL -> PLL -> SOLVED (until manual Rescan or a new solve).
+ */
+export function canAdvanceAutoStage(
+  current: AutoGuideStage | null,
+  next: AutoGuideStage | "SOLVED"
+): boolean {
+  if (current === null) return next !== "SOLVED";
+  if (next === "SOLVED") return true;
+  if (current === "EOLL") return next === "OLL" || next === "PLL";
+  if (current === "OLL") return next === "PLL";
+  return false;
 }

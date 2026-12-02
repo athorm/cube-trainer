@@ -9,6 +9,7 @@ import {
 } from "@/lib/cube/engine";
 import type { CubeColorName } from "@/lib/vision/color";
 import {
+  recognizeF2LPose,
   recognizeScannedEOLL,
   recognizeScannedOLL,
   recognizeScannedPLL,
@@ -140,6 +141,21 @@ describe("scanned sticker recognition adapter", () => {
     // Solved U-layer (all 6 matching sides) is not an unsolved PLL case
     expect(
       recognizeScannedPLL(["green", "green", "green"], ["orange", "orange", "orange"])
+    ).toBeNull();
+  });
+
+  it("recognizes F2L cases from explicit corner and edge poses", () => {
+    // F2L 4 (R U R') base setup has corner at UFR:1 (D facing R) and edge at UB:0 (F facing U)
+    const match = recognizeF2LPose(
+      { slot: "UFR", ori: 1 },
+      { slot: "UB", ori: 0 }
+    );
+    expect(match?.algCase.id).toBe("f2l-04");
+    expect(match?.preAuf).toBe("");
+
+    // Solved FR slot returns null
+    expect(
+      recognizeF2LPose({ slot: "DFR", ori: 0 }, { slot: "FR", ori: 0 })
     ).toBeNull();
   });
 });

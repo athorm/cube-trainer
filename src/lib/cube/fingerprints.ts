@@ -1,4 +1,4 @@
-import { getAlgCasesBySet, PLL_CASES } from "@/data/algs";
+import { F2L_CASES, getAlgCasesBySet, PLL_CASES } from "@/data/algs";
 import { applyMoves, getStateFromMoves, invertMoves } from "@/lib/cube/engine";
 import type { CubeState54, FaceColor } from "@/types/cube";
 
@@ -160,4 +160,120 @@ export function recognizePLL(state: CubeState54): RecognitionMatch | null {
 
 export function recognizePLL2Side(state: CubeState54): RecognitionMatch | null {
   return lookupPLL2SideFingerprint(getPLL2SideFingerprint(state));
+}
+
+export type F2lCornerSlot = "UFR" | "UFL" | "UBL" | "UBR" | "DFR";
+export type F2lEdgeSlot = "UF" | "UR" | "UB" | "UL" | "FR";
+
+export interface F2lCornerPose {
+  slot: F2lCornerSlot;
+  ori: 0 | 1 | 2;
+}
+
+export interface F2lEdgePose {
+  slot: F2lEdgeSlot;
+  ori: 0 | 1;
+}
+
+/**
+ * Consistent CW corner sticker tuples looking from outside each corner: [U/D, CW1, CW2].
+ * Matches physical {D, F, R} corner cyclic order (D -> F -> R).
+ */
+export const F2L_CORNER_SLOTS: Record<F2lCornerSlot, readonly [number, number, number]> = {
+  UFR: [8, 9, 20],
+  UFL: [6, 18, 38],
+  UBL: [0, 36, 47],
+  UBR: [2, 45, 11],
+  DFR: [29, 26, 15],
+};
+
+export const F2L_EDGE_SLOTS: Record<F2lEdgeSlot, readonly [number, number]> = {
+  UF: [7, 19],
+  UR: [5, 10],
+  UB: [1, 46],
+  UL: [3, 37],
+  FR: [23, 12],
+};
+
+const F2L_CORNER_KEYS: readonly F2lCornerSlot[] = ["UFR", "UFL", "UBL", "UBR", "DFR"];
+const F2L_EDGE_KEYS: readonly F2lEdgeSlot[] = ["UF", "UR", "UB", "UL", "FR"];
+
+export function formatF2LFingerprint(corner: F2lCornerPose, edge: F2lEdgePose): string {
+  return `${corner.slot}:${corner.ori}|${edge.slot}:${edge.ori}`;
+}
+
+/**
+ * Fingerprints the Front-Right (FR) F2L pair relative to current centers (D=31, F=22, R=13).
+ * Independent of the other 3 F2L slots and U-layer OLL state.
+ * Returns null if either piece is outside the 4 U-layer slots + FR slot.
+ */
+export function getF2LFingerprint(state: CubeState54): string | null {
+  const dColor = state[31];
+  const fColor = state[22];
+  const rColor = state[13];
+
+  let cornerPose: F2lCornerPose | null = null;
+  for (const slot of F2L_CORNER_KEYS) {
+    const [i0, i1, i2] = F2L_CORNER_SLOTS[slot];
+    const c0 = state[i0];
+    const c1 = state[i1];
+    const c2 = state[i2];
+    const hasD = c0 === dColor || c1 === dColor || c2 === dColor;
+    const hasF = c0 === fColor || c1 === fColor || c2 === fColor;
+    const hasR = c0 === rColor || c1 === rColor || c2 === rColor;
+    if (hasD && hasF && hasR) {
+      const ori = (c0 === dColor ? 0 : c1 === dColor ? 1 : 2) as 0 | 1 | 2;
+      cornerPose = { slot, ori };
+      break;
+    }
+  }
+  if (!cornerPose) return null;
+
+  let edgePose: F2lEdgePose | null = null;
+  for (const slot of F2L_EDGE_KEYS) {
+    const [i0, i1] = F2L_EDGE_SLOTS[slot];
+    const c0 = state[i0];
+    const c1 = state[i1];
+    if ((c0 === fColor && c1 === rColor) || (c0 === rColor && c1 === fColor)) {
+      edgePose = { slot, ori: c0 === fColor ? 0 : 1 };
+      break;
+    }
+  }
+  if (!edgePose) return null;
+
+  return formatF2LFingerprint(cornerPose, edgePose);
+}
+
+let f2lTableCache: Map<string, RecognitionMatch> | null = null;
+
+function buildF2LTable(): Map<string, RecognitionMatch> {
+  const table = new Map<string, RecognitionMatch>();
+  for (const c of F2L_CASES) {
+    const baseSetup = getStateFromMoves(invertMoves(c.algs[0]));
+    for (let auf = 0; auf < 4; auf++) {
+      const s = AUF_MOVES[auf] ? applyMoves(baseSetup, AUF_MOVES[auf]) : baseSetup;
+      const fp = getF2LFingerprint(s);
+      if (!fp) {
+        throw new Error(`F2L setup for ${c.id} AUF ${auf} placed target pair outside U/FR`);
+      }
+      const existing = table.get(fp);
+      if (existing && existing.caseId !== c.id) {
+        throw new Error(`F2L fingerprint collision between ${existing.caseId} and ${c.id} (${fp})`);
+      }
+      if (!existing) {
+        table.set(fp, { caseId: c.id, auf: auf as 0 | 1 | 2 | 3 });
+      }
+    }
+  }
+  return table;
+}
+
+export function lookupF2LFingerprint(fp: string): RecognitionMatch | null {
+  if (!f2lTableCache) f2lTableCache = buildF2LTable();
+  return f2lTableCache.get(fp) ?? null;
+}
+
+export function recognizeF2L(state: CubeState54): RecognitionMatch | null {
+  const fp = getF2LFingerprint(state);
+  return fp ? lookupF2LFingerprint(fp) : null;
 }
