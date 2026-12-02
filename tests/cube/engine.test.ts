@@ -51,8 +51,14 @@ describe("3x3 cube state engine", () => {
   it("rejects invalid move notation cleanly", () => {
     expect(isValidAlg("R U R' U'")).toBe(true);
     expect(isValidAlg("(R U R' U') R' F R F'")).toBe(true);
+    expect(isValidAlg("((R U) R')")).toBe(true);
     expect(isValidAlg("R Q X2")).toBe(false);
+    expect(isValidAlg("[R U]")).toBe(false);
+    expect(isValidAlg("(R U")).toBe(false);
+    expect(isValidAlg("R U)")).toBe(false);
     expect(() => parseMoves("R Q X2")).toThrow(/invalid move/i);
+    expect(() => parseMoves("[R U]")).toThrow(/invalid/i);
+    expect(() => parseMoves("(R U")).toThrow(/unbalanced/i);
   });
 
   it("evaluates OLL, PLL (up to AUF), and F2L solved predicates accurately", () => {

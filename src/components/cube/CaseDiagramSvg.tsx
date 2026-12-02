@@ -5,17 +5,16 @@ import { getStateFromMoves, invertMoves } from "@/lib/cube/engine";
 import type { AlgCase, CubeState54, FaceColor } from "@/types/cube";
 
 /**
- * CFOP yellow-top palette (U = Yellow, D = White, F = Green, R = Red, B = Blue, L = Orange).
- * Note: engine.ts keeps WCA centers (U/R/F/D/L/B); displaying with yellow U matches
- * standard CFOP recognition and TwistyPlayer's z2 orientation.
+ * CFOP yellow-top palette matching TwistyPlayer's z2 rotation of a standard WCA cube:
+ * U = Yellow, D = White, F = Green, R = Orange, B = Blue, L = Red.
  */
 const CFOP_PALETTE: Record<FaceColor, string> = {
   U: "#facc15", // Yellow
   D: "#f4f4f5", // White
   F: "#22c55e", // Green
-  R: "#ef4444", // Red
+  R: "#f97316", // Orange (WCA z2 right face)
   B: "#3b82f6", // Blue
-  L: "#f97316", // Orange
+  L: "#ef4444", // Red (WCA z2 left face)
 };
 
 const DIM_STICKER = "#27272a";
@@ -157,10 +156,13 @@ function renderF2LIsoSvg(state: CubeState54, size: number) {
   const quad = (pts: [number, number][]) =>
     pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
 
-  // Highlight FR target colors (D white, F green, R red); mute U/B/L stickers so pair pops
+  // Derive FR target slot colors from actual face centers so y/d rotations stay accurate
+  const dColor = state[31];
+  const fColor = state[22];
+  const rColor = state[13];
   const colorForF2L = (sticker: FaceColor, isCenter: boolean): string => {
     if (isCenter) return CFOP_PALETTE[sticker];
-    if (sticker === "D" || sticker === "F" || sticker === "R") {
+    if (sticker === dColor || sticker === fColor || sticker === rColor) {
       return CFOP_PALETTE[sticker];
     }
     return "#3f3f46";

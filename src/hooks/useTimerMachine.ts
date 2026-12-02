@@ -62,6 +62,7 @@ export function useTimerMachine({
   const inspectionStartRef = useRef(0);
   const activePenaltyRef = useRef<Penalty>("none");
   const stoppedAtRef = useRef(0);
+  const inspectionArmPendingRef = useRef(false);
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tickIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const inspectionIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -90,6 +91,7 @@ export function useTimerMachine({
 
   const cancel = useCallback(() => {
     clearTimers();
+    inspectionArmPendingRef.current = false;
     activePenaltyRef.current = "none";
     setInspectionPenalty("none");
     setInspectionRemainingMs(INSPECTION_LIMIT_MS);
@@ -113,6 +115,7 @@ export function useTimerMachine({
 
   const stopSolve = useCallback(() => {
     clearTimers();
+    inspectionArmPendingRef.current = false;
     const finalMs = Math.max(1, Date.now() - startTimeRef.current);
     const penalty = activePenaltyRef.current;
     stoppedAtRef.current = Date.now();
@@ -146,7 +149,12 @@ export function useTimerMachine({
   }, [clearTimers, setPhaseSync]);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      if (phaseRef.current !== "idle" && phaseRef.current !== "stopped") {
+        cancel();
+      }
+      return;
+    }
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
@@ -180,7 +188,7 @@ export function useTimerMachine({
           return;
         }
         if (inspectionEnabled) {
-          // Wait for keyup to begin inspection
+          inspectionArmPendingRef.current = true;
           return;
         }
         if (holdMs <= 0) {
@@ -226,6 +234,10 @@ export function useTimerMachine({
         e.preventDefault();
         setPhaseSync("idle");
       } else if ((current === "idle" || current === "stopped") && inspectionEnabled) {
+        if (!inspectionArmPendingRef.current) {
+          return;
+        }
+        inspectionArmPendingRef.current = false;
         if (current === "stopped" && Date.now() - stoppedAtRef.current < STOP_LOCKOUT_MS) {
           return;
         }

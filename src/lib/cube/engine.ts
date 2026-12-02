@@ -132,7 +132,22 @@ export interface MoveToken {
 const MOVE_TOKEN_RE = /^(Uw|Dw|Rw|Lw|Fw|Bw|[URFDLBurfdlbMESxyz])(2'|2|')?$/;
 
 export function parseMoves(alg: string): MoveToken[] {
-  const cleaned = alg.replace(/[()[\]]/g, " ").trim();
+  if (/[\[\]]/.test(alg)) {
+    throw new Error("Invalid bracket syntax in algorithm");
+  }
+  let depth = 0;
+  for (const ch of alg) {
+    if (ch === "(") depth++;
+    else if (ch === ")") {
+      depth--;
+      if (depth < 0) throw new Error("Unbalanced parentheses in algorithm");
+    }
+  }
+  if (depth !== 0) {
+    throw new Error("Unbalanced parentheses in algorithm");
+  }
+
+  const cleaned = alg.replace(/[()]/g, " ").trim();
   if (!cleaned) return [];
 
   const tokens: MoveToken[] = [];

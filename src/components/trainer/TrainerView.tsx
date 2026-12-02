@@ -94,6 +94,7 @@ export function TrainerView() {
 
   // Sync pool when switching sets
   function handleSwitchSet(nextSet: AlgSet) {
+    timer.cancel();
     setActiveSet(nextSet);
     const defaultCases = getAlgCasesBySet(
       nextSet,
@@ -124,6 +125,7 @@ export function TrainerView() {
   });
 
   function applyPreset(preset: "all" | "2look" | "learning") {
+    timer.cancel();
     let subset: AlgCase[];
     if (preset === "2look" && activeSet !== "F2L") {
       subset = getAlgCasesBySet(activeSet, "2look");
@@ -320,7 +322,13 @@ export function TrainerView() {
                       <ActionButton
                         data-testid="trainer-reveal"
                         variant="primary"
+                        disabled={
+                          timer.phase === "running" ||
+                          timer.phase === "holding" ||
+                          timer.phase === "ready"
+                        }
                         onClick={(e) => {
+                          timer.cancel();
                           setRevealed(true);
                           e.currentTarget.blur();
                         }}
@@ -344,6 +352,7 @@ export function TrainerView() {
                     <ActionButton
                       variant="ghost"
                       onClick={(e) => {
+                        timer.cancel();
                         pickNextCase(activePool, currentCase.id);
                         e.currentTarget.blur();
                       }}

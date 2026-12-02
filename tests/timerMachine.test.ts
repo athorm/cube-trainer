@@ -176,4 +176,59 @@ describe("WCA timer state machine", () => {
     expect(onComplete).toHaveBeenCalledTimes(2);
     expect(onComplete.mock.calls[1][0]).toEqual({ timeMs: 0, penalty: "DNF" });
   });
+
+  it("does not start inspection on stray Space keyup after stopping a solve or Ctrl+Space", () => {
+    const onComplete = vi.fn();
+    const { result } = renderHook(() =>
+      useTimerMachine({ holdMs: 0, inspectionEnabled: true, onComplete })
+    );
+
+    // Ctrl+Space where Ctrl is released before Space must not start inspection
+    act(() => {
+      fireKey("keydown", "Space", { ctrlKey: true });
+      fireKey("keyup", "Space", { ctrlKey: false });
+    });
+    expect(result.current.phase).toBe("idle");
+
+    // Start inspection -> start solve -> hold Space >= 350ms to stop -> release Space
+    act(() => {
+      fireKey("keydown", "Space");
+      fireKey("keyup", "Space");
+      fireKey("keydown", "Space");
+      fireKey("keyup", "Space");
+    });
+    expect(result.current.phase).toBe("running");
+
+    act(() => {
+      vi.advanceTimersByTime(500);
+      fireKey("keydown", "Space"); // stops solve
+      vi.advanceTimersByTime(400); // > 300ms STOP_LOCKOUT_MS while still holding stop key
+      fireKey("keyup", "Space"); // releasing stop key must NOT trigger inspection
+    });
+    expect(result.current.phase).toBe("stopped");
+  });
+
+  it("cancels active running timer when enabled switches to false", () => {
+    const onComplete = vi.fn();
+    let enabled = true;
+    const { result, rerender } = renderHook(() =>
+      useTimerMachine({ holdMs: 0, inspectionEnabled: false, enabled, onComplete })
+    );
+
+    act(() => {
+      fireKey("keydown", "Space");
+      fireKey("keyup", "Space");
+    });
+    expect(result.current.phase).toBe("running");
+
+    enabled = false;
+    rerender();
+    expect(result.current.phase).toBe("idle");
+
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(result.current.elapsedMs).toBe(0);
+    expect(onComplete).not.toHaveBeenCalled();
+  });
 });
