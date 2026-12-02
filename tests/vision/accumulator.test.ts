@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getStateFromMoves } from "@/lib/cube/engine";
 import { CubeAccumulator } from "@/lib/vision/accumulator";
-import { CELLS } from "@/lib/vision/onnxCube";
+import { CELLS, hasBalancedFaceAreas, type Point } from "@/lib/vision/onnxCube";
 import type { CubeState54, FaceColor } from "@/types/cube";
 
 const WCA_FACE_INDEX: Record<FaceColor, number> = {
@@ -137,5 +137,63 @@ describe("CubeAccumulator (54-sticker Bayesian multi-glance fusion)", () => {
       L: false,
       B: false,
     });
+  });
+
+  it("self-corrects Red/Orange lighting bias via exact global 8-per-color assignment even with unequal frame counts", () => {
+    const expected = getStateFromMoves("R U R' U' F2 D' L2 B U2 R' F D2");
+    const acc = new CubeAccumulator();
+
+    // Observe Corner 1 (U+R+F) 20 times cleanly
+    for (let i = 0; i < 20; i++) {
+      acc.pushFrame(simulateProbs(expected, URF_H), ALL_INSIDE);
+    }
+
+    // Observe Corner 2 (D+L+B) 5 times, with 2 Orange (L=4) stickers biased slightly toward Red (R=1: 0.52 vs L=4: 0.44)
+    const biasedProbs = simulateProbs(expected, DLB_H);
+    const cells2 = CELLS[DLB_H];
+    let biasedCount = 0;
+    for (let n = 0; n < 27 && biasedCount < 2; n++) {
+      if (n === 4 || n === 13 || n === 22) continue;
+      if (expected[cells2[n]] === "L") {
+        for (let c = 0; c < 7; c++) biasedProbs[n * 7 + c] = 0.008;
+        biasedProbs[n * 7 + 1] = 0.52; // Red (slightly higher due to lighting!)
+        biasedProbs[n * 7 + 4] = 0.44; // True Orange
+        biasedCount += 1;
+      }
+    }
+    expect(biasedCount).toBe(2);
+
+    for (let i = 0; i < 5; i++) {
+      acc.pushFrame(biasedProbs, ALL_INSIDE);
+    }
+
+    // Naive per-sticker argmax would have 10 Red / 6 Orange, but balanced global assignment recovers exact 54/54!
+    expect(acc.getBalancedFullStateWca()).toEqual(expected);
+  });
+
+  it("rejects severely oblique grazing-angle cube projections via hasBalancedFaceAreas", () => {
+    // Symmetric regular hexagon centered at (100,100), radius 60 -> all 3 faces equal area
+    const regular: Point[] = [
+      [100, 40],
+      [152, 70],
+      [152, 130],
+      [100, 160],
+      [48, 130],
+      [48, 70],
+      [100, 100],
+    ];
+    expect(hasBalancedFaceAreas(regular, 0.25)).toBe(true);
+
+    // Squashed face 0 (grazing sliver when turning cube)
+    const oblique: Point[] = [
+      [100, 95],
+      [152, 97],
+      [152, 145],
+      [100, 165],
+      [48, 145],
+      [48, 97],
+      [100, 100],
+    ];
+    expect(hasBalancedFaceAreas(oblique, 0.25)).toBe(false);
   });
 });

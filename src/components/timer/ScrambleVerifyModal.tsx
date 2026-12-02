@@ -17,7 +17,12 @@ import { useWebcam } from "@/hooks/useWebcam";
 import { CubeAccumulator } from "@/lib/vision/accumulator";
 import { drawCoverFrame } from "@/lib/vision/canvas";
 import type { CubeColorName } from "@/lib/vision/color";
-import { FACES_ORDER, insideImage, type Point } from "@/lib/vision/onnxCube";
+import {
+  FACES_ORDER,
+  hasBalancedFaceAreas,
+  insideImage,
+  type Point,
+} from "@/lib/vision/onnxCube";
 import {
   findCubeInCanvas,
   loadOnnxCubeModels,
@@ -32,6 +37,7 @@ import type { FaceColor } from "@/types/cube";
 
 const FRAME_W = 640;
 const FRAME_H = 480;
+const MISMATCH_CONFIRM_FRAMES = 12;
 
 const EMPTY_COVERAGE: Record<FaceColor, boolean> = {
   U: false,
@@ -75,13 +81,21 @@ export function ScrambleVerifyModal({
     null
   );
   const [coverage, setCoverage] = useState<Record<FaceColor, boolean>>(EMPTY_COVERAGE);
+  const [liveHint, setLiveHint] = useState<string | null>(null);
   const [result, setResult] = useState<ScrambleVerificationResult | null>(null);
 
   const modelsRef = useRef<OnnxCubeModels | null>(null);
-  const accRef = useRef<CubeAccumulator>(new CubeAccumulator());
+  const accRef = useRef<CubeAccumulator>(
+    new CubeAccumulator({
+      minFaceletFrames: 5,
+      minCenterProb: 0.6,
+      minPosterior: 0.75,
+    })
+  );
   const frameCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const cropCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const prevCornersRef = useRef<Point[] | null>(null);
+  const mismatchStreakRef = useRef(0);
   const wasOpenRef = useRef(false);
   const onVerifiedRef = useRef(onVerified);
   const onMismatchRef = useRef(onMismatch);
@@ -105,9 +119,11 @@ export function ScrambleVerifyModal({
   const resetAndStart = useCallback(() => {
     accRef.current.reset();
     prevCornersRef.current = null;
+    mismatchStreakRef.current = 0;
     setCoverage(EMPTY_COVERAGE);
     setDetectedCorners(null);
     setDetectedColors(null);
+    setLiveHint(null);
     setModelError(null);
     setResult(null);
     void startWebcam();
@@ -125,9 +141,11 @@ export function ScrambleVerifyModal({
     wasOpenRef.current = true;
     accRef.current.reset();
     prevCornersRef.current = null;
+    mismatchStreakRef.current = 0;
     setCoverage(EMPTY_COVERAGE);
     setDetectedCorners(null);
     setDetectedColors(null);
+    setLiveHint(null);
     setModelError(null);
     setResult(null);
     void startWebcam();
@@ -219,30 +237,48 @@ export function ScrambleVerifyModal({
             setDetectedCorners(found.corners);
 
             if (found.corners) {
-              const pixels = ctx.getImageData(0, 0, FRAME_W, FRAME_H);
-              const probs = await readCubeStickersOnnx(models, pixels, found.corners);
-              if (cancelled) return;
-
-              const inside = insideImage(FRAME_W, FRAME_H, found.corners);
-              const obs = accRef.current.pushFrame(probs, inside);
-              if (obs) {
-                setDetectedColors(obs.cellColors);
-                setCoverage(accRef.current.getFaceCoverage());
-
-                const fullState = accRef.current.getFullStateWca();
-                if (fullState) {
-                  const verification = verifyScannedScramble(fullState, scramble);
-                  setResult(verification);
-                  stopWebcam();
-                  if (verification.matched) {
-                    onVerifiedRef.current();
-                  } else {
-                    onMismatchRef.current?.();
-                  }
-                  return;
-                }
-              } else {
+              if (!hasBalancedFaceAreas(found.corners, 0.25)) {
                 setDetectedColors(null);
+                setLiveHint("Angle the cube so all 3 faces are clearly visible.");
+              } else {
+                const pixels = ctx.getImageData(0, 0, FRAME_W, FRAME_H);
+                const probs = await readCubeStickersOnnx(models, pixels, found.corners);
+                if (cancelled) return;
+
+                const inside = insideImage(FRAME_W, FRAME_H, found.corners);
+                const obs = accRef.current.pushFrame(probs, inside);
+                if (obs) {
+                  setDetectedColors(obs.cellColors);
+                  setCoverage(accRef.current.getSampledFaceCoverage());
+
+                  const fullState = accRef.current.getBalancedFullStateWca();
+                  if (fullState) {
+                    const verification = verifyScannedScramble(fullState, scramble);
+                    if (verification.matched) {
+                      mismatchStreakRef.current = 0;
+                      setResult(verification);
+                      stopWebcam();
+                      onVerifiedRef.current();
+                      return;
+                    }
+                    // Patient mismatch: keep refining across ~1s so glare or mid-turn readings can self-correct
+                    mismatchStreakRef.current += 1;
+                    setLiveHint(
+                      "Checking stickers — hold steady or tilt slightly to clear glare..."
+                    );
+                    if (mismatchStreakRef.current >= MISMATCH_CONFIRM_FRAMES) {
+                      setResult(verification);
+                      stopWebcam();
+                      onMismatchRef.current?.();
+                      return;
+                    }
+                  } else {
+                    mismatchStreakRef.current = 0;
+                    setLiveHint(null);
+                  }
+                } else {
+                  setDetectedColors(null);
+                }
               }
             } else {
               setDetectedColors(null);
@@ -459,9 +495,13 @@ export function ScrambleVerifyModal({
               )}
 
               <p className="text-xs text-zinc-400">
-                Hold your cube in view and show any{" "}
-                <span className="text-zinc-200">two opposite corners</span> (all 6 faces
-                lock automatically).
+                {liveHint ?? (
+                  <>
+                    Hold your cube in view and show any{" "}
+                    <span className="text-zinc-200">two opposite corners</span> (all 6
+                    faces lock automatically).
+                  </>
+                )}
               </p>
             </>
           )}

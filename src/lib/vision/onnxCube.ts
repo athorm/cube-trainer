@@ -224,6 +224,20 @@ function faceWindings(kp: readonly Point[]): number[] {
   });
 }
 
+/**
+ * Returns true when all 3 projected visible faces have balanced screen area
+ * (rejects grazing oblique angles during fast cube rotation where colors distort).
+ */
+export function hasBalancedFaceAreas(
+  kp: readonly Point[],
+  minRatio = 0.25
+): boolean {
+  const areas = faceWindings(kp).map(Math.abs);
+  const maxArea = Math.max(...areas);
+  if (maxArea <= 0) return false;
+  return Math.min(...areas) >= minRatio * maxArea;
+}
+
 export function cubeShaped(kp: readonly Point[], twoFaces = false): boolean {
   const turns = FACE_QUADS.map((quad) => {
     const pts = quad.map((j) => kp[j]);

@@ -50,6 +50,7 @@ export interface AccumulatorFrameResult {
  */
 export class CubeAccumulator {
   private readonly logScores = new Float64Array(54 * 6);
+  private readonly weights = new Float64Array(54);
   private readonly counts = new Uint16Array(54);
   private readonly minFaceletFrames: number;
   private readonly maxEffectiveFrames: number;
@@ -69,6 +70,7 @@ export class CubeAccumulator {
 
   reset(): void {
     this.logScores.fill(0);
+    this.weights.fill(0);
     this.counts.fill(0);
   }
 
@@ -118,6 +120,7 @@ export class CubeAccumulator {
         for (let c = 0; c < 6; c++) {
           this.logScores[offset + c] *= this.decay;
         }
+        this.weights[wcaIdx] *= this.decay;
       }
 
       let bestClass = 0;
@@ -131,6 +134,7 @@ export class CubeAccumulator {
         this.logScores[offset + c] += Math.log(Math.max(1e-3, p));
       }
 
+      this.weights[wcaIdx] += 1;
       if (this.counts[wcaIdx] < 65535) {
         this.counts[wcaIdx] += 1;
       }
@@ -205,6 +209,141 @@ export class CubeAccumulator {
       out.push(f);
     }
     return out;
+  }
+
+  /**
+   * Returns a globally optimal 54-sticker WCA state enforcing the physical 3x3 invariant
+   * (exactly 8 non-center stickers of each color + 6 fixed centers) via exact shortest-augmenting-path
+   * min-cost flow over mean-normalized log-probabilities. Self-corrects Red/Orange & Yellow/White lighting bias.
+   */
+  getBalancedFullStateWca(): CubeState54 | null {
+    const nonCenters: number[] = [];
+    for (let i = 0; i < 54; i++) {
+      if (CENTER_INDICES.has(i)) {
+        if (this.counts[i] < 1) return null;
+      } else {
+        if (this.counts[i] < this.minFaceletFrames || this.weights[i] <= 0) {
+          return null;
+        }
+        nonCenters.push(i);
+      }
+    }
+
+    const n = nonCenters.length; // 48
+    const mean = new Float64Array(n * 6);
+    const assign = new Int8Array(n);
+    const colorCounts = new Int16Array(6);
+
+    for (let k = 0; k < n; k++) {
+      const wcaIdx = nonCenters[k];
+      const w = this.weights[wcaIdx];
+      let bestC = 0;
+      let bestScore = -Infinity;
+      for (let c = 0; c < 6; c++) {
+        const m = this.logScores[wcaIdx * 6 + c] / w;
+        mean[k * 6 + c] = m;
+        if (m > bestScore) {
+          bestScore = m;
+          bestC = c;
+        }
+      }
+      assign[k] = bestC;
+      colorCounts[bestC] += 1;
+    }
+
+    // Successive shortest augmenting paths on the 6-color residual graph (exact global optimum)
+    for (let iter = 0; iter < 48; iter++) {
+      let hasExcess = false;
+      for (let c = 0; c < 6; c++) {
+        if (colorCounts[c] > 8) {
+          hasExcess = true;
+          break;
+        }
+      }
+      if (!hasExcess) break;
+
+      const edgeCost = new Float64Array(36).fill(Infinity);
+      const edgeItem = new Int16Array(36).fill(-1);
+      for (let k = 0; k < n; k++) {
+        const u = assign[k];
+        const base = mean[k * 6 + u];
+        for (let v = 0; v < 6; v++) {
+          if (v === u) continue;
+          const cost = base - mean[k * 6 + v];
+          const idx = u * 6 + v;
+          if (cost < edgeCost[idx]) {
+            edgeCost[idx] = cost;
+            edgeItem[idx] = k;
+          }
+        }
+      }
+
+      const dist = new Float64Array(6).fill(Infinity);
+      const prevColor = new Int8Array(6).fill(-1);
+      for (let c = 0; c < 6; c++) {
+        if (colorCounts[c] > 8) dist[c] = 0;
+      }
+
+      for (let step = 0; step < 5; step++) {
+        for (let u = 0; u < 6; u++) {
+          if (!Number.isFinite(dist[u])) continue;
+          for (let v = 0; v < 6; v++) {
+            if (u === v) continue;
+            const cand = dist[u] + edgeCost[u * 6 + v];
+            if (cand < dist[v] - 1e-12) {
+              dist[v] = cand;
+              prevColor[v] = u;
+            }
+          }
+        }
+      }
+
+      let target = -1;
+      let bestDist = Infinity;
+      for (let c = 0; c < 6; c++) {
+        if (colorCounts[c] < 8 && dist[c] < bestDist) {
+          bestDist = dist[c];
+          target = c;
+        }
+      }
+      if (target < 0) break;
+
+      let cur = target;
+      while (prevColor[cur] !== -1) {
+        const u = prevColor[cur];
+        const item = edgeItem[u * 6 + cur];
+        assign[item] = cur;
+        colorCounts[u] -= 1;
+        colorCounts[cur] += 1;
+        cur = u;
+      }
+    }
+
+    const out: FaceColor[] = Array<FaceColor>(54);
+    for (const cIdx of CENTER_INDICES) {
+      out[cIdx] = FACES_ORDER[Math.floor(cIdx / 9)];
+    }
+    for (let k = 0; k < n; k++) {
+      out[nonCenters[k]] = FACES_ORDER[assign[k]];
+    }
+    return out;
+  }
+
+  /** Reports whether each face has enough frame samples to enter balanced 54-sticker decoding. */
+  getSampledFaceCoverage(): Record<FaceColor, boolean> {
+    const coverage = { U: true, R: true, F: true, D: true, L: true, B: true };
+    for (let faceIdx = 0; faceIdx < 6; faceIdx++) {
+      const face = FACES_ORDER[faceIdx];
+      for (let local = 0; local < 9; local++) {
+        const idx = faceIdx * 9 + local;
+        const req = CENTER_INDICES.has(idx) ? 1 : this.minFaceletFrames;
+        if (this.counts[idx] < req) {
+          coverage[face] = false;
+          break;
+        }
+      }
+    }
+    return coverage;
   }
 
   getFaceCoverage(): Record<FaceColor, boolean> {
