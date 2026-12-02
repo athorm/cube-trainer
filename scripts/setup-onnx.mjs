@@ -8,7 +8,7 @@ if (existsSync(ortFrom)) {
   mkdirSync(ortTo, { recursive: true });
   for (const file of readdirSync(ortFrom)) {
     if (
-      /^ort\.webgpu\.min\.js$|^ort-wasm-simd-threaded\.jsep\.(mjs|wasm)$/.test(
+      /^ort\.webgpu\.min\.js$|^ort-wasm-simd-threaded(\.(jsep|asyncify|jspi))?\.(mjs|wasm)$/.test(
         file
       )
     ) {
