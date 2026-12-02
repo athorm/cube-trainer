@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { DetectedCubeOverlaySvg } from "@/components/scanner/DetectedCubeOverlaySvg";
 import { ScrambleDiffNetSvg } from "@/components/timer/ScrambleDiffNetSvg";
-import { ActionButton, StatusBadge } from "@/components/ui/primitives";
+import { ActionButton, CustomSelect, StatusBadge } from "@/components/ui/primitives";
 import { useWebcam } from "@/hooks/useWebcam";
 import { CubeAccumulator } from "@/lib/vision/accumulator";
 import { drawCoverFrame } from "@/lib/vision/canvas";
@@ -308,7 +308,7 @@ export function ScrambleVerifyModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      className="anim-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-[2px] p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Verify scramble"
@@ -316,7 +316,7 @@ export function ScrambleVerifyModal({
         if (e.target === e.currentTarget) handleClose();
       }}
     >
-      <div className="w-full max-w-xl rounded-2xl bg-[#111114] border border-white/10 shadow-2xl overflow-hidden">
+      <div className="anim-modal w-full max-w-xl rounded-2xl bg-[#111114] border border-white/10 shadow-[0_24px_60px_rgba(0,0,0,0.65)] overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/[0.08]">
           <div className="flex items-center gap-2.5">
@@ -460,18 +460,17 @@ export function ScrambleVerifyModal({
 
                 <div className="flex items-center gap-2">
                   {webcam.devices.length > 1 && (
-                    <select
-                      aria-label="Select webcam"
+                    <CustomSelect
+                      ariaLabel="Select webcam"
+                      align="right"
                       value={webcam.activeDeviceId}
-                      onChange={(e) => void webcam.switchDevice(e.target.value)}
-                      className="h-8 rounded-lg bg-zinc-900 border border-white/10 px-2.5 text-xs text-zinc-200 focus:outline-none focus:border-white/25"
-                    >
-                      {webcam.devices.map((d, idx) => (
-                        <option key={d.deviceId} value={d.deviceId}>
-                          {d.label || `Camera ${idx + 1}`}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(id) => void webcam.switchDevice(id)}
+                      options={webcam.devices.map((d, idx) => ({
+                        value: d.deviceId,
+                        label: d.label || `Camera ${idx + 1}`,
+                      }))}
+                      className="max-w-[180px]"
+                    />
                   )}
                   <ActionButton
                     size="sm"

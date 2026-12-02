@@ -6,6 +6,7 @@ import { Search } from "lucide-react";
 import { CaseDiagramSvg } from "@/components/cube/CaseDiagramSvg";
 import { CaseDetailDrawer } from "@/components/library/CaseDetailDrawer";
 import {
+  CustomSelect,
   SegmentedControl,
   StatusBadge,
   SurfaceCard,
@@ -120,22 +121,18 @@ export function LibraryView() {
           />
         </div>
 
-        <label htmlFor="group-filter" className="sr-only">
-          Group
-        </label>
-        <select
+        <CustomSelect
           id="group-filter"
+          ariaLabel="Group"
+          size="md"
           value={groupFilter}
-          onChange={(e) => setGroupFilter(e.target.value)}
-          className="h-9 rounded-lg bg-zinc-900/90 border border-white/10 px-3 text-xs text-zinc-200 focus:outline-none focus:border-white/25"
-        >
-          <option value="all">All groups</option>
-          {groups.map((g) => (
-            <option key={g} value={g}>
-              {g}
-            </option>
-          ))}
-        </select>
+          onChange={setGroupFilter}
+          options={[
+            { value: "all", label: "All groups" },
+            ...groups.map((g) => ({ value: g, label: g })),
+          ]}
+          className="min-w-[140px]"
+        />
 
         <SegmentedControl<"all" | LearnedStatus>
           ariaLabel="Filter by learning status"

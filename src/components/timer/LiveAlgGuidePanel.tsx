@@ -5,7 +5,12 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { Camera, FlipHorizontal2, Loader2, RotateCcw } from "lucide-react";
 import { TwistyPlayer } from "@/components/cube/TwistyPlayer";
 import { DetectedCubeOverlaySvg } from "@/components/scanner/DetectedCubeOverlaySvg";
-import { ActionButton, StatusBadge, SurfaceCard } from "@/components/ui/primitives";
+import {
+  ActionButton,
+  CustomSelect,
+  StatusBadge,
+  SurfaceCard,
+} from "@/components/ui/primitives";
 import { useWebcam } from "@/hooks/useWebcam";
 import { invertMoves, isValidAlg } from "@/lib/cube/engine";
 import { db } from "@/lib/db";
@@ -335,7 +340,7 @@ export function LiveAlgGuidePanel({
   return (
     <SurfaceCard
       data-testid="live-alg-guide"
-      className="w-full max-w-5xl p-4 border-white/15 bg-[#111114]/95"
+      className="anim-panel w-full max-w-5xl p-4 border-white/15 bg-[#111114]/95"
     >
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
         {/* Left: Larger live webcam feed */}
@@ -412,18 +417,17 @@ export function LiveAlgGuidePanel({
             </div>
 
             {webcam.devices.length > 1 && (
-              <select
-                aria-label="Select live guide webcam"
+              <CustomSelect
+                ariaLabel="Select live guide webcam"
+                align="right"
                 value={webcam.activeDeviceId}
-                onChange={(e) => void webcam.switchDevice(e.target.value)}
-                className="h-7 max-w-[160px] rounded-lg bg-zinc-900 border border-white/10 px-2 text-[11px] text-zinc-200 focus:outline-none focus:border-white/25"
-              >
-                {webcam.devices.map((d, idx) => (
-                  <option key={d.deviceId} value={d.deviceId}>
-                    {d.label || `Camera ${idx + 1}`}
-                  </option>
-                ))}
-              </select>
+                onChange={(id) => void webcam.switchDevice(id)}
+                options={webcam.devices.map((d, idx) => ({
+                  value: d.deviceId,
+                  label: d.label || `Camera ${idx + 1}`,
+                }))}
+                className="max-w-[175px]"
+              />
             )}
           </div>
         </div>

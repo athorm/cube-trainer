@@ -13,6 +13,7 @@ import { TwistyPlayer } from "@/components/cube/TwistyPlayer";
 import { DetectedCubeOverlaySvg } from "@/components/scanner/DetectedCubeOverlaySvg";
 import {
   ActionButton,
+  CustomSelect,
   SegmentedControl,
   StatusBadge,
   SurfaceCard,
@@ -680,18 +681,17 @@ export function ScannerView() {
             </div>
 
             {webcam.devices.length > 1 && (
-              <select
-                aria-label="Select webcam"
+              <CustomSelect
+                ariaLabel="Select webcam"
+                align="right"
                 value={webcam.activeDeviceId}
-                onChange={(e) => void webcam.switchDevice(e.target.value)}
-                className="h-8 rounded-lg bg-zinc-900 border border-white/10 px-2.5 text-xs text-zinc-200 focus:outline-none focus:border-white/25"
-              >
-                {webcam.devices.map((d, idx) => (
-                  <option key={d.deviceId} value={d.deviceId}>
-                    {d.label || `Camera ${idx + 1}`}
-                  </option>
-                ))}
-              </select>
+                onChange={(id) => void webcam.switchDevice(id)}
+                options={webcam.devices.map((d, idx) => ({
+                  value: d.deviceId,
+                  label: d.label || `Camera ${idx + 1}`,
+                }))}
+                className="max-w-[200px]"
+              />
             )}
           </div>
 

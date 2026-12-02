@@ -15,6 +15,17 @@ test.describe("CubeLens Phases 0-1 smoke suite", () => {
     await expect(scramble).toBeVisible();
     await expect(scramble).not.toHaveText("Generating scramble...");
     await expect(page.getByTestId("timer-display")).toHaveText("0.00");
+
+    // Collapsible sidebar toggles to full screen and back cleanly
+    await page.getByRole("button", { name: "Collapse sidebar" }).click();
+    await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
+    await page.getByRole("button", { name: "Expand sidebar" }).click();
+
+    // Custom dark session dropdown opens listbox cleanly (no native OS select)
+    await page.getByRole("combobox", { name: "Active session" }).click();
+    await expect(page.getByRole("listbox", { name: "Active session" })).toBeVisible();
+    await page.keyboard.press("Escape");
+
     expect(errors).toEqual([]);
   });
 
