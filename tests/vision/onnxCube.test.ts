@@ -12,6 +12,7 @@ import { CubeAccumulator } from "@/lib/vision/accumulator";
 import {
   CELLS,
   decodeObservationToPartialZ2,
+  matchAutoLastLayer,
   matchPartialCube,
   type SideFace,
 } from "@/lib/vision/onnxCube";
@@ -326,6 +327,49 @@ describe("ONNX 24-orientation decoder and partial-cube OLL/PLL matcher", () => {
     }
     expect(recognizeScannedF2L(accTrapped.getStateZ2(), "F").status).toBe(
       "not_in_u_or_fr"
+    );
+  });
+
+  it("auto-detects OLL vs PLL vs solved in one glance without manual mode switching", () => {
+    const h = YELLOW_CORNER_HYPOTHESES[0];
+
+    // All 57 OLLs -> auto-detected as stage "OLL"
+    for (const c of getAlgCasesBySet("OLL", "full")) {
+      const wcaState = alignCentersToHome(
+        getStateFromMoves(`z2 ${invertMoves(c.algs[0])} z2`),
+        "F"
+      );
+      const obs = decodeObservationToPartialZ2(simulateReaderProbs(wcaState, h), ALL_INSIDE)!;
+      const auto = matchAutoLastLayer(obs.partial, "full", obs.frontFace);
+      expect(auto.status, `Auto OLL ${c.id}`).toBe("matched");
+      if (auto.status === "matched") {
+        expect(auto.stage).toBe("OLL");
+        expect(auto.match.algCase.id).toBe(c.id);
+      }
+    }
+
+    // All 21 PLLs -> auto-detected as stage "PLL"
+    for (const c of PLL_CASES) {
+      const wcaState = alignCentersToHome(
+        getStateFromMoves(`z2 ${invertMoves(c.algs[0])} z2`),
+        "F"
+      );
+      const obs = decodeObservationToPartialZ2(simulateReaderProbs(wcaState, h), ALL_INSIDE)!;
+      const auto = matchAutoLastLayer(obs.partial, "full", obs.frontFace);
+      expect(auto.status, `Auto PLL ${c.id}`).toBe("matched");
+      if (auto.status === "matched") {
+        expect(auto.stage).toBe("PLL");
+        expect(auto.match.algCase.id).toBe(c.id);
+      }
+    }
+
+    // Solved cube -> "solved"
+    const solvedObs = decodeObservationToPartialZ2(
+      simulateReaderProbs(getStateFromMoves(""), h),
+      ALL_INSIDE
+    )!;
+    expect(matchAutoLastLayer(solvedObs.partial, "full", solvedObs.frontFace).status).toBe(
+      "solved"
     );
   });
 });

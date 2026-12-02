@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Check, Copy, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { Check, Copy, Eye, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { TwistyPlayer } from "@/components/cube/TwistyPlayer";
+import { LiveAlgGuidePanel } from "@/components/timer/LiveAlgGuidePanel";
 import { ScrambleVerifyModal } from "@/components/timer/ScrambleVerifyModal";
 import { SessionBar } from "@/components/timer/SessionBar";
 import { SolveList } from "@/components/timer/SolveList";
@@ -43,6 +44,8 @@ export function TimerView() {
   const [copied, setCopied] = useState(false);
   const [verifyOpen, setVerifyOpen] = useState(false);
   const [scrambleVerified, setScrambleVerified] = useState(false);
+  const [liveGuideEnabled, setLiveGuideEnabled] = useState(false);
+  const [guideResetKey, setGuideResetKey] = useState(0);
 
   const sessions =
     useLiveQuery(() => db.sessions.orderBy("createdAt").toArray(), []) ??
@@ -119,6 +122,13 @@ export function TimerView() {
     timer.phase === "inspection_holding" ||
     timer.phase === "inspection_ready";
 
+  // Clear previous solve's detected OLL/PLL alg automatically when a new solve starts
+  useEffect(() => {
+    if (isRunning) {
+      setGuideResetKey((k) => k + 1);
+    }
+  }, [isRunning]);
+
   const lastSolve = solves.length > 0 ? solves[solves.length - 1] : null;
   const stats = useMemo(() => computeSessionStats(solves), [solves]);
 
@@ -191,6 +201,18 @@ export function TimerView() {
             {scrambleVerified && (
               <StatusBadge tone="emerald">Verified</StatusBadge>
             )}
+            <ActionButton
+              size="sm"
+              variant={liveGuideEnabled ? "primary" : "default"}
+              aria-pressed={liveGuideEnabled}
+              onClick={(e) => {
+                setLiveGuideEnabled((v) => !v);
+                e.currentTarget.blur();
+              }}
+            >
+              <Eye className="h-3.5 w-3.5" />
+              <span>Live guide</span>
+            </ActionButton>
             <ActionButton
               size="sm"
               variant={scrambleVerified ? "ghost" : "default"}
@@ -307,6 +329,16 @@ export function TimerView() {
             </span>
           )}
         </div>
+
+        {liveGuideEnabled && (
+          <div className="mt-5 w-full flex justify-center select-text">
+            <LiveAlgGuidePanel
+              active={liveGuideEnabled}
+              paused={verifyOpen}
+              resetKey={guideResetKey}
+            />
+          </div>
+        )}
       </section>
 
       {/* Bottom workspace: Solves list, Session stats, Scramble preview */}

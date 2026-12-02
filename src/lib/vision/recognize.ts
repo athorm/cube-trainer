@@ -18,7 +18,7 @@ import {
 import type { CubeColorName } from "@/lib/vision/color";
 import type { AlgCase } from "@/types/cube";
 
-export type ScannerMode = "PLL" | "OLL" | "F2L";
+export type ScannerMode = "AUTO" | "PLL" | "OLL" | "F2L";
 
 export type PreAuf = "" | "U" | "U2" | "U'";
 

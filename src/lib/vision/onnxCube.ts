@@ -512,3 +512,61 @@ export function matchPartialCube(
 
   return null;
 }
+
+export type AutoLastLayerResult =
+  | { status: "matched"; stage: "OLL" | "PLL"; match: ScannedMatch }
+  | { status: "solved" }
+  | { status: "none" };
+
+const SIDE_COLORS = new Set<CubeColorName>(["green", "orange", "blue", "red"]);
+
+/**
+ * Automatically determines whether the cube is on OLL, PLL, or solved from ONE Yellow-corner glance:
+ * - If all 9 U stickers are Yellow (or White glare) -> matches PLL (or reports solved).
+ * - If any U sticker is non-Yellow -> matches OLL (Full or 2-Look).
+ */
+export function matchAutoLastLayer(
+  partial: PartialCubeZ2,
+  lookMode: "full" | "2look",
+  frontFace: SideFace | null
+): AutoLastLayerResult {
+  let allYellowTop = true;
+  for (let i = 0; i < 9; i++) {
+    if (i === 4) continue;
+    const c = partial[i];
+    if (!c) return { status: "none" };
+    if (c !== "yellow" && c !== "white") {
+      allYellowTop = false;
+    }
+  }
+
+  if (allYellowTop) {
+    const pllMatch = matchPartialCube(partial, "PLL", lookMode, frontFace);
+    if (pllMatch) {
+      return { status: "matched", stage: "PLL", match: pllMatch };
+    }
+    if (frontFace) {
+      const pair = SIDE_PAIRS.find(([f]) => f === frontFace);
+      if (pair) {
+        const fRow = readRow(partial, SIDE_TOP_INDICES[pair[0]]);
+        const rRow = readRow(partial, SIDE_TOP_INDICES[pair[1]]);
+        const solved =
+          fRow &&
+          rRow &&
+          SIDE_COLORS.has(fRow[0]) &&
+          SIDE_COLORS.has(rRow[0]) &&
+          fRow[0] !== rRow[0] &&
+          fRow.every((c) => c === fRow[0]) &&
+          rRow.every((c) => c === rRow[0]);
+        if (solved) return { status: "solved" };
+      }
+    }
+    return { status: "none" };
+  }
+
+  const ollMatch = matchPartialCube(partial, "OLL", lookMode, frontFace);
+  if (ollMatch) {
+    return { status: "matched", stage: "OLL", match: ollMatch };
+  }
+  return { status: "none" };
+}

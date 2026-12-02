@@ -133,7 +133,7 @@ test.describe("CubeLens Phases 0-1 smoke suite", () => {
     await expect(page.getByTestId("scanner-alg")).toContainText("M2 U M2");
 
     // OLL: switch mode and tap U6, F2, R2, B2 -> OLL 27 (Sune)
-    await page.getByRole("radio", { name: "OLL · 1 glance" }).click();
+    await page.getByRole("radio", { name: "OLL", exact: true }).click();
     await page.getByTestId("oll-tile-U6").click();
     await page.getByTestId("oll-tile-F2").click();
     await page.getByTestId("oll-tile-R2").click();
@@ -143,7 +143,7 @@ test.describe("CubeLens Phases 0-1 smoke suite", () => {
     await expect(page.getByTestId("scanner-alg")).toContainText("R U R' U R U2 R'");
 
     // F2L: switch mode and select UFR:1 (White CW) + UB:0 (Front-match) -> F2L 4 (R U R')
-    await page.getByRole("radio", { name: "F2L · FR slot" }).click();
+    await page.getByRole("radio", { name: "F2L", exact: true }).click();
     await page
       .getByTestId("f2l-corner-slot")
       .getByRole("radio", { name: "UFR" })
@@ -193,6 +193,20 @@ test.describe("CubeLens Phases 0-1 smoke suite", () => {
     // Escape closes modal cleanly
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
+
+    // Toggle Live guide on Timer: panel stays visible while timer runs via Spacebar
+    const liveGuideBtn = page.getByRole("button", { name: "Live guide", exact: true });
+    await liveGuideBtn.click();
+    await expect(page.getByTestId("live-alg-guide")).toBeVisible();
+    await page.keyboard.down("Space");
+    await page.waitForTimeout(360);
+    await page.keyboard.up("Space");
+    await page.waitForTimeout(150);
+    await expect(page.getByTestId("live-alg-guide")).toBeVisible();
+    await page.keyboard.press("Space");
+    await liveGuideBtn.click();
+    await expect(page.getByTestId("live-alg-guide")).toBeHidden();
+
     expect(errors).toEqual([]);
   });
 });

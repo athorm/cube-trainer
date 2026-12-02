@@ -38,6 +38,7 @@ import type { CubeColorName } from "@/lib/vision/color";
 import {
   decodeObservationToPartialZ2,
   insideImage,
+  matchAutoLastLayer,
   matchPartialCube,
   type PartialCubeZ2,
   type Point,
@@ -144,7 +145,8 @@ export function ScannerView() {
   const { lookMode } = useSettingsStore();
   const webcam = useWebcam();
 
-  const [mode, setMode] = useState<ScannerMode>("PLL");
+  const [mode, setMode] = useState<ScannerMode>("AUTO");
+  const [autoStage, setAutoStage] = useState<"PLL" | "OLL">("PLL");
   const [flipHorizontal, setFlipHorizontal] = useState(false);
 
   const [modelState, setModelState] = useState<
@@ -373,7 +375,61 @@ export function ScannerView() {
                   setDetectedColors(obs.cellColors);
                   const nowMs = Date.now();
 
-                  if (mode === "PLL") {
+                  if (mode === "AUTO") {
+                    if (obs.seesYellowTop) {
+                      const auto = matchAutoLastLayer(
+                        obs.partial,
+                        lookMode,
+                        obs.frontFace
+                      );
+                      if (auto.status === "matched") {
+                        const key = `${auto.stage}:${auto.match.algCase.id}:${auto.match.auf}`;
+                        const stab = trackerRef.current.pushFrame({
+                          key,
+                          valid: true,
+                          nowMs,
+                        });
+                        setLockProgress(stab.progress);
+                        if (stab.locked) {
+                          setAutoStage(auto.stage);
+                          if (auto.stage === "PLL") {
+                            const nextPll = partialToPllStickers(
+                              obs.partial,
+                              obs.frontFace
+                            );
+                            if (nextPll) setPllStickers(nextPll);
+                          } else {
+                            setOllStickers(ollStickersFromMatch(auto.match));
+                          }
+                          setAiMatch(auto.match);
+                          setManualOverride(false);
+                          setStatusNote(
+                            `Detected ${auto.stage}: ${auto.match.algCase.name}`
+                          );
+                          trackerRef.current.markLocked(key, nowMs, 2500, true);
+                          setLockProgress(0);
+                        }
+                      } else if (auto.status === "solved") {
+                        trackerRef.current.pushFrame({ key: "", valid: false, nowMs });
+                        setStatusNote("Last layer looks solved!");
+                        setLockProgress(0);
+                      } else {
+                        trackerRef.current.pushFrame({ key: "", valid: false, nowMs });
+                        setStatusNote(
+                          obs.frontFace
+                            ? "Hold steady with Yellow on top — auto-detecting OLL / PLL..."
+                            : "Show the Yellow top face and two adjacent side faces."
+                        );
+                        setLockProgress(0);
+                      }
+                    } else {
+                      trackerRef.current.pushFrame({ key: "", valid: false, nowMs });
+                      setStatusNote(
+                        "Show the Yellow top face and two side faces (auto-detects OLL or PLL)."
+                      );
+                      setLockProgress(0);
+                    }
+                  } else if (mode === "PLL") {
                     if (obs.seesYellowTop && obs.frontFace) {
                       const match = matchPartialCube(
                         obs.partial,
@@ -495,12 +551,15 @@ export function ScannerView() {
   }, [flipHorizontal, lookMode, mode, modelState, webcam.status, webcam.videoRef]);
 
   // Manual tap-to-fix match (used when camera is off or user adjusts stickers/pieces)
+  const effectiveStickerMode: "PLL" | "OLL" =
+    mode === "AUTO" ? autoStage : mode === "OLL" ? "OLL" : "PLL";
+
   const manualMatch: ScannedMatch | null = useMemo(() => {
-    if (mode === "PLL") {
-      return recognizeScannedPLL(pllStickers.frontTop3, pllStickers.rightTop3);
-    }
     if (mode === "F2L") {
       return recognizeF2LPose(f2lCorner, f2lEdge);
+    }
+    if (effectiveStickerMode === "PLL") {
+      return recognizeScannedPLL(pllStickers.frontTop3, pllStickers.rightTop3);
     }
     const full = recognizeScannedOLL({ ...ollStickers, fromShot2Hold: false });
     if (full) return full;
@@ -508,7 +567,7 @@ export function ScannerView() {
       return recognizeScannedEOLL(ollStickers.u9);
     }
     return null;
-  }, [f2lCorner, f2lEdge, lookMode, mode, ollStickers, pllStickers]);
+  }, [effectiveStickerMode, f2lCorner, f2lEdge, lookMode, mode, ollStickers, pllStickers]);
 
   const matched = manualOverride ? manualMatch : aiMatch ?? manualMatch;
 
@@ -559,9 +618,10 @@ export function ScannerView() {
               resetScan();
             }}
             options={[
-              { value: "PLL", label: "PLL · 1 glance" },
-              { value: "OLL", label: "OLL · 1 glance" },
-              { value: "F2L", label: "F2L · FR slot" },
+              { value: "AUTO", label: "Auto · OLL/PLL" },
+              { value: "PLL", label: "PLL" },
+              { value: "OLL", label: "OLL" },
+              { value: "F2L", label: "F2L" },
             ]}
           />
 
@@ -710,7 +770,7 @@ export function ScannerView() {
               />
             ) : (
               <StickerEditor
-                mode={mode}
+                mode={effectiveStickerMode}
                 pllStickers={pllStickers}
                 ollStickers={ollStickers}
                 lowConfidenceKeys={EMPTY_LOW_CONF}
