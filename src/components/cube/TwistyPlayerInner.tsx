@@ -1,6 +1,10 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useMemo } from "react";
+import { CustomCube3D } from "@/components/cube/CustomCube3D";
+import { ScrambleNet2DSvg } from "@/components/cube/ScrambleNet2DSvg";
+import { getStateFromMoves } from "@/lib/cube/engine";
+import { useSettingsStore } from "@/store/settings";
 
 export interface TwistyPlayerProps {
   alg?: string;
@@ -21,56 +25,36 @@ export default function TwistyPlayerInner({
   tempoScale = 1,
   className = "",
 }: TwistyPlayerProps) {
-  const hostRef = useRef<HTMLDivElement | null>(null);
+  const cubeStyle = useSettingsStore((s) => s.cubeStyle);
 
-  useEffect(() => {
-    let cancelled = false;
-    const host = hostRef.current;
-    if (!host) return;
+  const setupState = useMemo(() => {
+    const fullSetup = cfopYellowTop
+      ? `z2 ${setupAlg}`.trim()
+      : setupAlg.trim();
+    if (!fullSetup) return getStateFromMoves("");
+    try {
+      return getStateFromMoves(fullSetup);
+    } catch {
+      return getStateFromMoves("");
+    }
+  }, [cfopYellowTop, setupAlg]);
 
-    let playerEl: HTMLElement | null = null;
-
-    void import("cubing/twisty")
-      .then(({ TwistyPlayer }) => {
-        if (cancelled || !host) return;
-        const fullSetup = cfopYellowTop
-          ? `z2 ${setupAlg}`.trim()
-          : setupAlg.trim();
-
-        const player = new TwistyPlayer({
-          puzzle: "3x3x3",
-          alg: alg.trim(),
-          experimentalSetupAlg: fullSetup,
-          visualization,
-          controlPanel,
-          background: "none",
-          hintFacelets: visualization === "3D" ? "floating" : "none",
-          tempoScale,
-        });
-
-        player.style.width = "100%";
-        player.style.height = "100%";
-        host.innerHTML = "";
-        host.appendChild(player);
-        playerEl = player;
-      })
-      .catch(() => {
-        // WebGL unavailable in headless/software environments — keep container clean
-      });
-
-    return () => {
-      cancelled = true;
-      if (playerEl && host.contains(playerEl)) {
-        host.removeChild(playerEl);
-      }
-    };
-  }, [alg, setupAlg, visualization, controlPanel, cfopYellowTop, tempoScale]);
+  if (visualization === "2D") {
+    return (
+      <div className={`flex items-center justify-center ${className}`}>
+        <ScrambleNet2DSvg state={setupState} />
+      </div>
+    );
+  }
 
   return (
-    <div
-      ref={hostRef}
-      className={`relative overflow-hidden ${className}`}
-      aria-label={visualization === "2D" ? "2D cube scramble preview" : "3D cube viewer"}
+    <CustomCube3D
+      setupState={setupState}
+      alg={alg}
+      controlPanel={controlPanel}
+      tempoScale={tempoScale}
+      cubeStyle={cubeStyle}
+      className={className}
     />
   );
 }

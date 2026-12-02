@@ -115,10 +115,20 @@ test.describe("CubeLens Phases 0-1 smoke suite", () => {
   });
 
   test("Stats and Settings routes load cleanly", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (err) => errors.push(err.message));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+
     await page.goto("/stats");
     await expect(page.getByRole("heading", { name: "Stats" })).toBeVisible();
     await page.goto("/settings");
     await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+    // Toggle custom 3D cube style between Stickerless and Stickered
+    await page.getByRole("radio", { name: "Stickered", exact: true }).click();
+    await page.getByRole("radio", { name: "Stickerless", exact: true }).click();
+    expect(errors).toEqual([]);
   });
 
   test("Alg Scanner navigates cleanly and switches Auto, PLL, OLL, and F2L modes", async ({

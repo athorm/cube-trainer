@@ -13,7 +13,7 @@ import {
   exportBackupJson,
   importBackupJson,
 } from "@/lib/db";
-import { useSettingsStore } from "@/store/settings";
+import { useSettingsStore, type CubeStyle } from "@/store/settings";
 import type { ScramblePreviewMode } from "@/types/cube";
 
 export function SettingsView() {
@@ -22,11 +22,13 @@ export function SettingsView() {
     inspectionEnabled,
     timerHoldMs,
     scramblePreviewMode,
+    cubeStyle,
     setLookMode,
     setInspectionEnabled,
     setTimerHoldMs,
     setScramblePreviewMode,
     setActiveSessionId,
+    setCubeStyle,
   } = useSettingsStore();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -136,7 +138,7 @@ export function SettingsView() {
           />
         </div>
 
-        <div className="pt-4 flex items-center justify-between gap-4">
+        <div className="py-4 flex items-center justify-between gap-4">
           <div>
             <div className="text-sm font-medium text-zinc-100">Scramble preview</div>
             <div className="text-xs text-zinc-500">
@@ -150,7 +152,25 @@ export function SettingsView() {
             options={[
               { value: "2d", label: "2D" },
               { value: "3d", label: "3D" },
-              { value: "hidden", label: "Hidden" },
+              { value: "hidden", label: "Hide" },
+            ]}
+          />
+        </div>
+
+        <div className="pt-4 flex items-center justify-between gap-4">
+          <div>
+            <div className="text-sm font-medium text-zinc-100">3D cube style</div>
+            <div className="text-xs text-zinc-500">
+              Custom speedcube finish used across Timer, Library, Trainer, and Scanner
+            </div>
+          </div>
+          <SegmentedControl<CubeStyle>
+            ariaLabel="3D cube visual style"
+            value={cubeStyle}
+            onChange={setCubeStyle}
+            options={[
+              { value: "stickerless", label: "Stickerless" },
+              { value: "stickered", label: "Stickered" },
             ]}
           />
         </div>
