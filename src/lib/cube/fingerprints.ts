@@ -30,6 +30,24 @@ export function getOLLFingerprint(state: CubeState54): string {
 }
 
 /**
+ * 15-char binary fingerprint for 1-glance (U + F + R corner) OLL recognition:
+ * 9 U-face stickers + 6 side stickers (F0..2, R0..2).
+ * By the 3x3 corner orientation invariant (sum of corner twists = 0 mod 3) and edge visibility
+ * on U, this 15-bit pattern uniquely identifies all 57 Full OLL cases across all 4 AUFs.
+ */
+export function getOLL1CornerFingerprint(state: CubeState54): string {
+  const uColor = state[4];
+  let out = "";
+  for (let i = 0; i < 9; i++) {
+    out += state[i] === uColor ? "1" : "0";
+  }
+  for (const idx of U_SIDE_2SIDE) {
+    out += state[idx] === uColor ? "1" : "0";
+  }
+  return out;
+}
+
+/**
  * 4-char binary fingerprint for U edges (U1, U3, U5, U7).
  */
 export function getEOLLFingerprint(state: CubeState54): string {
@@ -66,19 +84,22 @@ export function getPLL2SideFingerprint(state: CubeState54): string {
 }
 
 let ollTableCache: Map<string, RecognitionMatch> | null = null;
+let oll1CornerTableCache: Map<string, RecognitionMatch> | null = null;
 let pllTableCache: Map<string, RecognitionMatch> | null = null;
 let pll2SideTableCache: Map<string, RecognitionMatch> | null = null;
 
-function buildOLLTable(): Map<string, RecognitionMatch> {
+function buildOLLTable(oneCorner = false): Map<string, RecognitionMatch> {
   const table = new Map<string, RecognitionMatch>();
   for (const c of getAlgCasesBySet("OLL", "full")) {
     const baseSetup = getStateFromMoves(invertMoves(c.algs[0]));
     for (let auf = 0; auf < 4; auf++) {
       const s = AUF_MOVES[auf] ? applyMoves(baseSetup, AUF_MOVES[auf]) : baseSetup;
-      const fp = getOLLFingerprint(s);
+      const fp = oneCorner ? getOLL1CornerFingerprint(s) : getOLLFingerprint(s);
       const existing = table.get(fp);
       if (existing && existing.caseId !== c.id) {
-        throw new Error(`OLL fingerprint collision between ${existing.caseId} and ${c.id}`);
+        throw new Error(
+          `OLL${oneCorner ? " 1-corner" : ""} fingerprint collision between ${existing.caseId} and ${c.id}`
+        );
       }
       if (!existing) {
         table.set(fp, { caseId: c.id, auf: auf as 0 | 1 | 2 | 3 });
@@ -109,9 +130,27 @@ function buildPLLTable(twoSide: boolean): Map<string, RecognitionMatch> {
   return table;
 }
 
+export function lookupOLLFingerprint(fp21: string): RecognitionMatch | null {
+  if (!ollTableCache) ollTableCache = buildOLLTable(false);
+  return ollTableCache.get(fp21) ?? null;
+}
+
+export function lookupOLL1CornerFingerprint(fp15: string): RecognitionMatch | null {
+  if (!oll1CornerTableCache) oll1CornerTableCache = buildOLLTable(true);
+  return oll1CornerTableCache.get(fp15) ?? null;
+}
+
+export function lookupPLL2SideFingerprint(fp6: string): RecognitionMatch | null {
+  if (!pll2SideTableCache) pll2SideTableCache = buildPLLTable(true);
+  return pll2SideTableCache.get(fp6) ?? null;
+}
+
 export function recognizeOLL(state: CubeState54): RecognitionMatch | null {
-  if (!ollTableCache) ollTableCache = buildOLLTable();
-  return ollTableCache.get(getOLLFingerprint(state)) ?? null;
+  return lookupOLLFingerprint(getOLLFingerprint(state));
+}
+
+export function recognizeOLL1Corner(state: CubeState54): RecognitionMatch | null {
+  return lookupOLL1CornerFingerprint(getOLL1CornerFingerprint(state));
 }
 
 export function recognizePLL(state: CubeState54): RecognitionMatch | null {
@@ -120,6 +159,5 @@ export function recognizePLL(state: CubeState54): RecognitionMatch | null {
 }
 
 export function recognizePLL2Side(state: CubeState54): RecognitionMatch | null {
-  if (!pll2SideTableCache) pll2SideTableCache = buildPLLTable(true);
-  return pll2SideTableCache.get(getPLL2SideFingerprint(state)) ?? null;
+  return lookupPLL2SideFingerprint(getPLL2SideFingerprint(state));
 }
