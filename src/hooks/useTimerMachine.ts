@@ -148,6 +148,97 @@ export function useTimerMachine({
     }, 50);
   }, [clearTimers, setPhaseSync]);
 
+  const pressDown = useCallback(() => {
+    if (!enabled) return;
+    const current = phaseRef.current;
+
+    if (current === "running") {
+      stopSolve();
+      return;
+    }
+
+    if (current === "idle" || current === "stopped") {
+      if (current === "stopped" && Date.now() - stoppedAtRef.current < STOP_LOCKOUT_MS) {
+        return;
+      }
+      if (inspectionEnabled) {
+        inspectionArmPendingRef.current = true;
+        return;
+      }
+      if (holdMs <= 0) {
+        setPhaseSync("ready");
+      } else {
+        setPhaseSync("holding");
+        holdTimerRef.current = setTimeout(() => {
+          if (phaseRef.current === "holding") {
+            setPhaseSync("ready");
+          }
+        }, holdMs);
+      }
+    } else if (current === "inspection") {
+      if (holdMs <= 0) {
+        setPhaseSync("inspection_ready");
+      } else {
+        setPhaseSync("inspection_holding");
+        holdTimerRef.current = setTimeout(() => {
+          if (phaseRef.current === "inspection_holding") {
+            setPhaseSync("inspection_ready");
+          }
+        }, holdMs);
+      }
+    }
+  }, [enabled, holdMs, inspectionEnabled, setPhaseSync, stopSolve]);
+
+  const pressUp = useCallback(() => {
+    if (!enabled) return;
+    const current = phaseRef.current;
+
+    if (holdTimerRef.current !== null) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+
+    if (current === "ready") {
+      startSolve("none");
+    } else if (current === "holding") {
+      setPhaseSync("idle");
+    } else if ((current === "idle" || current === "stopped") && inspectionEnabled) {
+      if (!inspectionArmPendingRef.current) return;
+      inspectionArmPendingRef.current = false;
+      if (current === "stopped" && Date.now() - stoppedAtRef.current < STOP_LOCKOUT_MS) {
+        return;
+      }
+      startInspection();
+    } else if (current === "inspection_ready") {
+      const penalty = computeInspectionPenalty(Date.now() - inspectionStartRef.current);
+      if (penalty === "DNF") {
+        clearTimers();
+        stoppedAtRef.current = Date.now();
+        setElapsedMs(0);
+        setPhaseSync("stopped");
+        onCompleteRef.current({ timeMs: 0, penalty: "DNF" });
+      } else {
+        startSolve(penalty);
+      }
+    } else if (current === "inspection_holding") {
+      setPhaseSync("inspection");
+    }
+  }, [clearTimers, enabled, inspectionEnabled, setPhaseSync, startInspection, startSolve]);
+
+  const cancelHold = useCallback(() => {
+    inspectionArmPendingRef.current = false;
+    if (holdTimerRef.current !== null) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    const current = phaseRef.current;
+    if (current === "holding" || current === "ready") {
+      setPhaseSync("idle");
+    } else if (current === "inspection_holding" || current === "inspection_ready") {
+      setPhaseSync("inspection");
+    }
+  }, [setPhaseSync]);
+
   useEffect(() => {
     if (!enabled) {
       if (phaseRef.current !== "idle" && phaseRef.current !== "stopped") {
@@ -162,7 +253,6 @@ export function useTimerMachine({
 
       const current = phaseRef.current;
 
-      // Escape cancels running or inspection
       if (e.code === "Escape") {
         if (current !== "idle" && current !== "stopped") {
           e.preventDefault();
@@ -171,7 +261,6 @@ export function useTimerMachine({
         return;
       }
 
-      // Any key stops a running solve
       if (current === "running") {
         e.preventDefault();
         stopSolve();
@@ -182,37 +271,7 @@ export function useTimerMachine({
       if (isEditableTarget(e.target)) return;
 
       e.preventDefault();
-
-      if (current === "idle" || current === "stopped") {
-        if (current === "stopped" && Date.now() - stoppedAtRef.current < STOP_LOCKOUT_MS) {
-          return;
-        }
-        if (inspectionEnabled) {
-          inspectionArmPendingRef.current = true;
-          return;
-        }
-        if (holdMs <= 0) {
-          setPhaseSync("ready");
-        } else {
-          setPhaseSync("holding");
-          holdTimerRef.current = setTimeout(() => {
-            if (phaseRef.current === "holding") {
-              setPhaseSync("ready");
-            }
-          }, holdMs);
-        }
-      } else if (current === "inspection") {
-        if (holdMs <= 0) {
-          setPhaseSync("inspection_ready");
-        } else {
-          setPhaseSync("inspection_holding");
-          holdTimerRef.current = setTimeout(() => {
-            if (phaseRef.current === "inspection_holding") {
-              setPhaseSync("inspection_ready");
-            }
-          }, holdMs);
-        }
-      }
+      pressDown();
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
@@ -220,44 +279,8 @@ export function useTimerMachine({
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (isEditableTarget(e.target)) return;
 
-      const current = phaseRef.current;
-
-      if (holdTimerRef.current !== null) {
-        clearTimeout(holdTimerRef.current);
-        holdTimerRef.current = null;
-      }
-
-      if (current === "ready") {
-        e.preventDefault();
-        startSolve("none");
-      } else if (current === "holding") {
-        e.preventDefault();
-        setPhaseSync("idle");
-      } else if ((current === "idle" || current === "stopped") && inspectionEnabled) {
-        if (!inspectionArmPendingRef.current) {
-          return;
-        }
-        inspectionArmPendingRef.current = false;
-        if (current === "stopped" && Date.now() - stoppedAtRef.current < STOP_LOCKOUT_MS) {
-          return;
-        }
-        e.preventDefault();
-        startInspection();
-      } else if (current === "inspection_ready") {
-        e.preventDefault();
-        const penalty = computeInspectionPenalty(Date.now() - inspectionStartRef.current);
-        if (penalty === "DNF") {
-          clearTimers();
-          stoppedAtRef.current = Date.now();
-          setPhaseSync("stopped");
-          onCompleteRef.current({ timeMs: 0, penalty: "DNF" });
-        } else {
-          startSolve(penalty);
-        }
-      } else if (current === "inspection_holding") {
-        e.preventDefault();
-        setPhaseSync("inspection");
-      }
+      e.preventDefault();
+      pressUp();
     };
 
     window.addEventListener("keydown", handleKeyDown);
@@ -266,17 +289,7 @@ export function useTimerMachine({
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
     };
-  }, [
-    cancel,
-    clearTimers,
-    enabled,
-    holdMs,
-    inspectionEnabled,
-    setPhaseSync,
-    startInspection,
-    startSolve,
-    stopSolve,
-  ]);
+  }, [cancel, enabled, pressDown, pressUp, stopSolve]);
 
   useEffect(() => clearTimers, [clearTimers]);
 
@@ -286,5 +299,8 @@ export function useTimerMachine({
     inspectionRemainingMs,
     inspectionPenalty,
     cancel,
+    pressDown,
+    pressUp,
+    cancelHold,
   };
 }

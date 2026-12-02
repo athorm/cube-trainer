@@ -3,6 +3,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type WebcamStatus = "idle" | "starting" | "active" | "error";
+export type CameraFacingMode = "user" | "environment";
+
+function detectDefaultFacingMode(): CameraFacingMode {
+  if (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches
+  ) {
+    return "environment";
+  }
+  return "user";
+}
 
 function describeCameraError(err: unknown): string {
   if (err && typeof err === "object" && "name" in err) {
@@ -11,13 +23,13 @@ function describeCameraError(err: unknown): string {
       return "Camera permission denied. Allow camera access in your browser bar and try again.";
     }
     if (name === "NotFoundError" || name === "DevicesNotFoundError") {
-      return "No webcam found. Connect a camera or tap stickers manually below.";
+      return "No camera found on this device. Connect a webcam and try again.";
     }
     if (name === "NotReadableError" || name === "TrackStartError") {
       return "Camera is in use by another application. Close the other app and try again.";
     }
   }
-  return "Could not access camera. Check browser permissions or tap stickers manually.";
+  return "Could not access camera. Check browser permissions and try again.";
 }
 
 function stopTracks(stream: MediaStream | null): void {
@@ -37,6 +49,11 @@ export function useWebcam() {
   const [error, setError] = useState<string | null>(null);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [activeDeviceId, setActiveDeviceId] = useState("");
+  const [facingMode, setFacingMode] = useState<CameraFacingMode>(
+    detectDefaultFacingMode
+  );
+  const facingModeRef = useRef<CameraFacingMode>(facingMode);
+  facingModeRef.current = facingMode;
 
   const stopStream = useCallback(() => {
     stopTracks(streamRef.current);
@@ -54,7 +71,7 @@ export function useWebcam() {
   }, [stopStream]);
 
   const start = useCallback(
-    async (deviceId?: string) => {
+    async (deviceId?: string, overrideFacing?: CameraFacingMode) => {
       const reqId = ++requestIdRef.current;
       stopStream();
       setError(null);
@@ -65,12 +82,14 @@ export function useWebcam() {
       ) {
         setStatus("error");
         setError(
-          "Camera API unavailable in this browser context (requires HTTPS or localhost). You can still tap stickers manually."
+          "Camera API unavailable in this browser context (requires HTTPS or localhost)."
         );
         return;
       }
 
+      const targetFacing = overrideFacing ?? facingModeRef.current;
       setStatus("starting");
+
       try {
         const videoConstraint: MediaTrackConstraints = deviceId
           ? {
@@ -78,14 +97,36 @@ export function useWebcam() {
               width: { ideal: 1280 },
               height: { ideal: 720 },
             }
-          : { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } };
+          : {
+              facingMode: { ideal: targetFacing },
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+            };
 
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: videoConstraint,
-          audio: false,
-        });
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: videoConstraint,
+            audio: false,
+          });
+        } catch (firstErr) {
+          const errName =
+            firstErr && typeof firstErr === "object" && "name" in firstErr
+              ? String((firstErr as { name: string }).name)
+              : "";
+          if (
+            !deviceId &&
+            (errName === "OverconstrainedError" || errName === "NotFoundError")
+          ) {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: true,
+              audio: false,
+            });
+          } else {
+            throw firstErr;
+          }
+        }
 
-        // If unmounted, stopped, or superseded by a newer start(), immediately release hardware
         if (!mountedRef.current || reqId !== requestIdRef.current) {
           stopTracks(stream);
           return;
@@ -103,8 +144,15 @@ export function useWebcam() {
         }
 
         const currentTrack = stream.getVideoTracks()[0];
-        const trackDeviceId = currentTrack?.getSettings?.().deviceId ?? deviceId ?? "";
+        const settings = currentTrack?.getSettings?.();
+        const trackDeviceId = settings?.deviceId ?? deviceId ?? "";
         setActiveDeviceId(trackDeviceId);
+        if (
+          settings?.facingMode === "user" ||
+          settings?.facingMode === "environment"
+        ) {
+          setFacingMode(settings.facingMode);
+        }
 
         if (navigator.mediaDevices.enumerateDevices) {
           const all = await navigator.mediaDevices.enumerateDevices();
@@ -133,6 +181,14 @@ export function useWebcam() {
     [start]
   );
 
+  const toggleFacingMode = useCallback(async () => {
+    const next: CameraFacingMode =
+      facingModeRef.current === "environment" ? "user" : "environment";
+    setFacingMode(next);
+    facingModeRef.current = next;
+    await start(undefined, next);
+  }, [start]);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -148,8 +204,10 @@ export function useWebcam() {
     error,
     devices,
     activeDeviceId,
+    facingMode,
     start,
     stop,
     switchDevice,
+    toggleFacingMode,
   };
 }

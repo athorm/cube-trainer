@@ -113,4 +113,45 @@ describe("useWebcam hook", () => {
 
     expect(stopTrack).toHaveBeenCalledTimes(1);
   });
+
+  it("toggles between user and environment facingMode and falls back if facingMode is overconstrained", async () => {
+    const stopTrack = vi.fn();
+    const fakeStream = {
+      getTracks: () => [{ stop: stopTrack }],
+      getVideoTracks: () => [{ getSettings: () => ({ deviceId: "rear-1" }), stop: stopTrack }],
+    } as unknown as MediaStream;
+
+    const getUserMedia = vi
+      .fn()
+      .mockResolvedValueOnce(fakeStream)
+      .mockRejectedValueOnce(
+        Object.assign(new Error("Overconstrained"), { name: "OverconstrainedError" })
+      )
+      .mockResolvedValueOnce(fakeStream);
+
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia,
+        enumerateDevices: vi.fn().mockResolvedValue([]),
+      },
+      configurable: true,
+    });
+
+    const { result } = renderHook(() => useWebcam());
+    const initialMode = result.current.facingMode;
+    expect(initialMode === "user" || initialMode === "environment").toBe(true);
+
+    await act(async () => {
+      await result.current.start();
+    });
+    expect(result.current.status).toBe("active");
+
+    await act(async () => {
+      await result.current.toggleFacingMode();
+    });
+    expect(result.current.facingMode).not.toBe(initialMode);
+    // Second start hit OverconstrainedError and automatically fell back to generic video
+    expect(getUserMedia).toHaveBeenCalledTimes(3);
+    expect(result.current.status).toBe("active");
+  });
 });

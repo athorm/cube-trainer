@@ -231,4 +231,42 @@ describe("WCA timer state machine", () => {
     expect(result.current.elapsedMs).toBe(0);
     expect(onComplete).not.toHaveBeenCalled();
   });
+
+  it("supports touch-hold arming, release-to-start, tap-to-stop, and cancelHold cleanly", () => {
+    const onComplete = vi.fn();
+    const { result } = renderHook(() =>
+      useTimerMachine({ holdMs: 300, inspectionEnabled: false, onComplete })
+    );
+
+    // Touch hold interrupted (OS gesture / pointercancel) reverts cleanly to idle
+    act(() => {
+      result.current.pressDown();
+      vi.advanceTimersByTime(150);
+    });
+    expect(result.current.phase).toBe("holding");
+    act(() => {
+      result.current.cancelHold();
+    });
+    expect(result.current.phase).toBe("idle");
+
+    // Touch hold >= 300ms arms -> release starts -> tap stops
+    act(() => {
+      result.current.pressDown();
+      vi.advanceTimersByTime(310);
+    });
+    expect(result.current.phase).toBe("ready");
+
+    act(() => {
+      result.current.pressUp();
+    });
+    expect(result.current.phase).toBe("running");
+
+    act(() => {
+      vi.advanceTimersByTime(950);
+      result.current.pressDown();
+    });
+    expect(result.current.phase).toBe("stopped");
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(onComplete.mock.calls[0][0].timeMs).toBeGreaterThanOrEqual(900);
+  });
 });
