@@ -109,9 +109,18 @@ function buildPLLTable(twoSide: boolean): Map<string, RecognitionMatch> {
   return table;
 }
 
-export function recognizeOLL(state: CubeState54): RecognitionMatch | null {
+export function lookupOLLFingerprint(fp21: string): RecognitionMatch | null {
   if (!ollTableCache) ollTableCache = buildOLLTable();
-  return ollTableCache.get(getOLLFingerprint(state)) ?? null;
+  return ollTableCache.get(fp21) ?? null;
+}
+
+export function lookupPLL2SideFingerprint(fp6: string): RecognitionMatch | null {
+  if (!pll2SideTableCache) pll2SideTableCache = buildPLLTable(true);
+  return pll2SideTableCache.get(fp6) ?? null;
+}
+
+export function recognizeOLL(state: CubeState54): RecognitionMatch | null {
+  return lookupOLLFingerprint(getOLLFingerprint(state));
 }
 
 export function recognizePLL(state: CubeState54): RecognitionMatch | null {
@@ -120,6 +129,5 @@ export function recognizePLL(state: CubeState54): RecognitionMatch | null {
 }
 
 export function recognizePLL2Side(state: CubeState54): RecognitionMatch | null {
-  if (!pll2SideTableCache) pll2SideTableCache = buildPLLTable(true);
-  return pll2SideTableCache.get(getPLL2SideFingerprint(state)) ?? null;
+  return lookupPLL2SideFingerprint(getPLL2SideFingerprint(state));
 }
