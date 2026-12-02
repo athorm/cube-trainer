@@ -109,4 +109,38 @@ test.describe("CubeLens Phases 0-1 smoke suite", () => {
     await page.goto("/settings");
     await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
   });
+
+  test("Alg Scanner navigates cleanly and recognizes PLL and OLL via tap-to-fix tiles", async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (err) => errors.push(err.message));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+
+    await page.goto("/");
+    await page.getByRole("link", { name: "Alg Scanner" }).click();
+    await expect(page.getByRole("heading", { name: "Alg Scanner" })).toBeVisible();
+
+    // PLL: tap F1 twice (green->orange->blue) and R1 twice (orange->blue->red) -> H Perm
+    await page.getByTestId("pll-tile-F1").click();
+    await page.getByTestId("pll-tile-F1").click();
+    await page.getByTestId("pll-tile-R1").click();
+    await page.getByTestId("pll-tile-R1").click();
+
+    await expect(page.getByTestId("scanner-case-name")).toHaveText("H Perm");
+    await expect(page.getByTestId("scanner-alg")).toContainText("M2 U M2");
+
+    // OLL: switch mode and tap U6, F2, R2, B2 -> OLL 27 (Sune)
+    await page.getByRole("radio", { name: "OLL · 2 shots" }).click();
+    await page.getByTestId("oll-tile-U6").click();
+    await page.getByTestId("oll-tile-F2").click();
+    await page.getByTestId("oll-tile-R2").click();
+    await page.getByTestId("oll-tile-B2").click();
+
+    await expect(page.getByTestId("scanner-case-name")).toHaveText("OLL 27 (Sune)");
+    await expect(page.getByTestId("scanner-alg")).toContainText("R U R' U R U2 R'");
+    expect(errors).toEqual([]);
+  });
 });
