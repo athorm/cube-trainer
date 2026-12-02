@@ -46,9 +46,9 @@ export const SKELETON: readonly (readonly [number, number])[] = [
   [6, 5],
 ] as const;
 
-const FACES_ORDER: readonly FaceColor[] = ["U", "R", "F", "D", "L", "B"];
+export const FACES_ORDER: readonly FaceColor[] = ["U", "R", "F", "D", "L", "B"];
 // reader-3.onnx output class order: "URFDLBx" -> WCA colors
-const CLASS_TO_COLOR: readonly CubeColorName[] = [
+export const CLASS_TO_COLOR: readonly CubeColorName[] = [
   "white", // 0 = U
   "red", // 1 = R
   "green", // 2 = F
@@ -146,7 +146,7 @@ export const CELLS: readonly (readonly number[])[] = buildHypotheses().map(
  * Exact lookup: WCA facelet index (0..53) -> z2 (Yellow-on-U) facelet index (0..53).
  * Derived directly from z2 3D rotation `(x, y, z) -> (-x, -y, z)`.
  */
-const WCA_TO_Z2_INDEX: readonly number[] = FACELETS.map(([p, n]) => {
+export const WCA_TO_Z2_INDEX: readonly number[] = FACELETS.map(([p, n]) => {
   const rp: V3 = [-p[0], -p[1], p[2]];
   const rn: V3 = [-n[0], -n[1], n[2]];
   return FACELET_INDEX.get(coordKey(rp, rn))!;
