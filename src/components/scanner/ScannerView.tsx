@@ -6,26 +6,17 @@ import {
   Camera,
   CameraOff,
   FlipHorizontal2,
-  Palette,
+  Loader2,
   RotateCcw,
-  Scan,
 } from "lucide-react";
 import { TwistyPlayer } from "@/components/cube/TwistyPlayer";
-import { CalibrationModal } from "@/components/scanner/CalibrationModal";
-import {
-  GuideOverlaySvg,
-  type ScannerMode,
-} from "@/components/scanner/GuideOverlaySvg";
+import { DetectedCubeOverlaySvg } from "@/components/scanner/DetectedCubeOverlaySvg";
+import type { ScannerMode } from "@/components/scanner/GuideOverlaySvg";
 import {
   StickerEditor,
   type OllStickers,
   type PllStickers,
 } from "@/components/scanner/StickerEditor";
-import {
-  buildShot1U9,
-  computeScannerMatch,
-  nextOllFromShot2OnManualEdit,
-} from "@/components/scanner/scannerHelpers";
 import {
   ActionButton,
   SegmentedControl,
@@ -35,16 +26,24 @@ import {
 import { useWebcam } from "@/hooks/useWebcam";
 import { invertMoves, isValidAlg } from "@/lib/cube/engine";
 import { db, upsertAlgPref } from "@/lib/db";
+import type { CubeColorName } from "@/lib/vision/color";
 import {
-  classifyRgb,
-  DEFAULT_CALIBRATION,
-  rgbToLab,
-  samplePatchRgb,
-  type ColorClassification,
-  type CubeColorName,
-  type LabColor,
-} from "@/lib/vision/color";
-import { getTiltedFaceCells, type TiltedFace } from "@/lib/vision/geometry";
+  createEmptyPartialCube,
+  decodeObservationToPartialZ2,
+  getObservedOllRegions,
+  insideImage,
+  matchPartialCube,
+  mergePartialCubes,
+  type PartialCubeZ2,
+  type Point,
+  type SideFace,
+} from "@/lib/vision/onnxCube";
+import {
+  findCubeInCanvas,
+  loadOnnxCubeModels,
+  readCubeStickersOnnx,
+  type OnnxCubeModels,
+} from "@/lib/vision/onnxRunner";
 import {
   recognizeScannedEOLL,
   recognizeScannedOLL,
@@ -55,11 +54,10 @@ import { StabilityTracker } from "@/lib/vision/stability";
 import { useSettingsStore } from "@/store/settings";
 import type { LearnedStatus, UserAlgPref } from "@/types/cube";
 
-const SAMPLE_W = 640;
-const SAMPLE_H = 480;
-const MIN_AUTO_CONFIDENCE = 0.2;
-const LOW_CONFIDENCE_THRESHOLD = 0.25;
+const FRAME_W = 640;
+const FRAME_H = 480;
 const EMPTY_PREFS: UserAlgPref[] = [];
+const EMPTY_LOW_CONF = new Set<string>();
 
 const INITIAL_PLL: PllStickers = {
   frontTop3: ["green", "green", "green"],
@@ -78,10 +76,6 @@ const INITIAL_OLL: OllStickers = {
   leftTop3: ["green", "green", "green"],
 };
 
-/**
- * Draws the exact CSS `object-cover` crop of `video` onto a 640x480 sampling canvas
- * so sampled pixel coordinates match the visible GuideOverlaySvg on any webcam aspect ratio.
- */
 function drawCoverFrame(
   ctx: CanvasRenderingContext2D,
   video: HTMLVideoElement,
@@ -118,41 +112,85 @@ function drawCoverFrame(
   return true;
 }
 
+function partialToPllStickers(
+  partial: PartialCubeZ2,
+  frontFace: SideFace | null
+): PllStickers | null {
+  const pair: [SideFace, SideFace] =
+    frontFace === "R"
+      ? ["R", "B"]
+      : frontFace === "B"
+        ? ["B", "L"]
+        : frontFace === "L"
+          ? ["L", "F"]
+          : ["F", "R"];
+  const idxMap: Record<SideFace, [number, number, number]> = {
+    F: [18, 19, 20],
+    R: [9, 10, 11],
+    B: [45, 46, 47],
+    L: [36, 37, 38],
+  };
+  const f = idxMap[pair[0]].map((i) => partial[i]);
+  const r = idxMap[pair[1]].map((i) => partial[i]);
+  if (f.some((c) => !c) || r.some((c) => !c)) return null;
+  return {
+    frontTop3: f as [CubeColorName, CubeColorName, CubeColorName],
+    rightTop3: r as [CubeColorName, CubeColorName, CubeColorName],
+  };
+}
+
+function partialToOllStickers(partial: PartialCubeZ2): OllStickers {
+  const pick = (i: number, fallback: CubeColorName = "green"): CubeColorName =>
+    partial[i] ?? fallback;
+  return {
+    u9: Array.from({ length: 9 }, (_, i) => (i === 4 ? "yellow" : pick(i))),
+    frontTop3: [pick(18), pick(19), pick(20)],
+    rightTop3: [pick(9), pick(10), pick(11)],
+    backTop3: [pick(45), pick(46), pick(47)],
+    leftTop3: [pick(36), pick(37), pick(38)],
+  };
+}
+
 export function ScannerView() {
-  const { lookMode, colorCalibration, setColorCalibration } = useSettingsStore();
+  const { lookMode } = useSettingsStore();
   const webcam = useWebcam();
 
   const [mode, setMode] = useState<ScannerMode>("PLL");
-  const [autoScan, setAutoScan] = useState(true);
   const [flipHorizontal, setFlipHorizontal] = useState(false);
-  const [calibrationOpen, setCalibrationOpen] = useState(false);
 
-  const [ollStep, setOllStep] = useState<1 | 2>(1);
-  const [ollLocked, setOllLocked] = useState(false);
-  const [ollFromShot2, setOllFromShot2] = useState(false);
-  const [ollEollMatch, setOllEollMatch] = useState<ScannedMatch | null>(null);
+  const [modelState, setModelState] = useState<
+    "idle" | "loading" | "ready" | "error"
+  >("idle");
+  const [modelBackend, setModelBackend] = useState<"webgpu" | "wasm" | null>(
+    null
+  );
+  const [modelError, setModelError] = useState<string | null>(null);
+
+  const [detectedCorners, setDetectedCorners] = useState<Point[] | null>(null);
+  const [detectedColors, setDetectedColors] = useState<
+    (CubeColorName | null)[] | null
+  >(null);
+  const [lockProgress, setLockProgress] = useState(0);
+  const [ollRegions, setOllRegions] = useState({
+    U: false,
+    F: false,
+    R: false,
+    B: false,
+    L: false,
+  });
+  const [aiMatch, setAiMatch] = useState<ScannedMatch | null>(null);
+  const [manualOverride, setManualOverride] = useState(false);
 
   const [pllStickers, setPllStickers] = useState<PllStickers>(INITIAL_PLL);
   const [ollStickers, setOllStickers] = useState<OllStickers>(INITIAL_OLL);
-  const [lowConfidenceKeys, setLowConfidenceKeys] = useState<Set<string>>(
-    () => new Set()
-  );
-  const [liveColors, setLiveColors] = useState<
-    Partial<Record<string, ColorClassification>>
-  >({});
-  const [lockProgress, setLockProgress] = useState(0);
-  const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [statusNote, setStatusNote] = useState<string | null>(null);
 
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const trackerRef = useRef(new StabilityTracker(5));
-  const ollShot1Ref = useRef<{
-    u9: CubeColorName[];
-    frontTop3: [CubeColorName, CubeColorName, CubeColorName];
-    rightTop3: [CubeColorName, CubeColorName, CubeColorName];
-  } | null>(null);
-
-  const activeCalibration = colorCalibration ?? DEFAULT_CALIBRATION;
-  const guideLayout = useMemo(() => getTiltedFaceCells(SAMPLE_W, SAMPLE_H), []);
+  const modelsRef = useRef<OnnxCubeModels | null>(null);
+  const frameCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cropCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const prevCornersRef = useRef<Point[] | null>(null);
+  const partialRef = useRef<PartialCubeZ2>(createEmptyPartialCube());
+  const trackerRef = useRef(new StabilityTracker(4));
 
   const prefsList = useLiveQuery(() => db.algPrefs.toArray(), []) ?? EMPTY_PREFS;
   const prefById = useMemo(
@@ -160,341 +198,222 @@ export function ScannerView() {
     [prefsList]
   );
 
-  const readCurrentFrame = useCallback(() => {
-    const video = webcam.videoRef.current;
-    if (!video || webcam.status !== "active") return null;
-
-    if (!canvasRef.current) {
-      const c = document.createElement("canvas");
-      c.width = SAMPLE_W;
-      c.height = SAMPLE_H;
-      canvasRef.current = c;
-    }
-    const ctx = canvasRef.current.getContext("2d", { willReadFrequently: true });
-    if (!ctx) return null;
-
-    if (!drawCoverFrame(ctx, video, SAMPLE_W, SAMPLE_H, flipHorizontal)) {
+  const ensureModelsLoaded = useCallback(async () => {
+    if (modelsRef.current) return modelsRef.current;
+    setModelState("loading");
+    setModelError(null);
+    try {
+      const loaded = await loadOnnxCubeModels("/models/");
+      modelsRef.current = loaded;
+      setModelBackend(loaded.backend);
+      setModelState("ready");
+      return loaded;
+    } catch (err) {
+      setModelState("error");
+      setModelError(
+        err instanceof Error
+          ? err.message
+          : "Could not load ONNX models. Run `npm run setup:onnx`."
+      );
       return null;
     }
-    return ctx.getImageData(0, 0, SAMPLE_W, SAMPLE_H);
-  }, [flipHorizontal, webcam.status, webcam.videoRef]);
-
-  const sampleCenters = useCallback((): Record<TiltedFace, LabColor> | null => {
-    const img = readCurrentFrame();
-    if (!img) return null;
-
-    const sampleFace = (face: TiltedFace): LabColor => {
-      const cell = guideLayout.cells[face][4];
-      const rgb = samplePatchRgb(
-        img.data,
-        SAMPLE_W,
-        SAMPLE_H,
-        cell.cx,
-        cell.cy,
-        cell.sampleRadius
-      );
-      return rgbToLab(rgb);
-    };
-
-    return { U: sampleFace("U"), F: sampleFace("F"), R: sampleFace("R") };
-  }, [guideLayout, readCurrentFrame]);
-
-  const sampleGuideStickers = useCallback(() => {
-    const img = readCurrentFrame();
-    if (!img) return null;
-
-    const map: Record<string, ColorClassification> = {};
-    for (const face of ["U", "F", "R"] as const) {
-      for (const cell of guideLayout.cells[face]) {
-        const rgb = samplePatchRgb(
-          img.data,
-          SAMPLE_W,
-          SAMPLE_H,
-          cell.cx,
-          cell.cy,
-          cell.sampleRadius
-        );
-        map[`${face}${cell.index}`] = classifyRgb(rgb, activeCalibration);
-      }
-    }
-    return map;
-  }, [activeCalibration, guideLayout, readCurrentFrame]);
+  }, []);
 
   const resetScan = useCallback(() => {
     trackerRef.current.reset();
-    ollShot1Ref.current = null;
-    setOllStep(1);
-    setOllLocked(false);
-    setOllFromShot2(false);
-    setOllEollMatch(null);
-    setLowConfidenceKeys(new Set());
+    partialRef.current = createEmptyPartialCube();
+    prevCornersRef.current = null;
+    setOllRegions({ U: false, F: false, R: false, B: false, L: false });
+    setAiMatch(null);
+    setManualOverride(false);
     setLockProgress(0);
-    setStatusBanner(null);
+    setStatusNote(null);
   }, []);
 
-  const commitFrame = useCallback(
-    (sampled: Record<string, ColorClassification>, nowMs: number) => {
-      const fTop3: [CubeColorName, CubeColorName, CubeColorName] = [
-        sampled.F0.color,
-        sampled.F1.color,
-        sampled.F2.color,
-      ];
-      const rTop3: [CubeColorName, CubeColorName, CubeColorName] = [
-        sampled.R0.color,
-        sampled.R1.color,
-        sampled.R2.color,
-      ];
+  async function handleStartCamera() {
+    await Promise.all([webcam.start(), ensureModelsLoaded()]);
+  }
 
-      if (mode === "PLL") {
-        const lowKeys = new Set<string>();
-        for (const k of ["F0", "F1", "F2", "R0", "R1", "R2"]) {
-          if (sampled[k].confidence < LOW_CONFIDENCE_THRESHOLD) lowKeys.add(k);
-        }
-        setPllStickers({ frontTop3: fTop3, rightTop3: rTop3 });
-        setLowConfidenceKeys(lowKeys);
-        const match = recognizeScannedPLL(fTop3, rTop3);
-        if (match) {
-          setStatusBanner(`Matched ${match.algCase.name}`);
-          trackerRef.current.markLocked(
-            `${match.algCase.id}:${match.auf}`,
-            nowMs,
-            2500,
-            true
-          );
-        } else {
-          setStatusBanner("Captured — tap any misread tile to fix.");
-        }
-        setLockProgress(0);
-        return;
-      }
-
-      // OLL mode
-      if (ollStep === 1) {
-        const u9 = buildShot1U9(sampled);
-        const lowKeys = new Set<string>();
-        for (let i = 0; i < 9; i++) {
-          if (i !== 4 && sampled[`U${i}`].confidence < LOW_CONFIDENCE_THRESHOLD) {
-            lowKeys.add(`U${i}`);
-          }
-        }
-        for (const k of ["F0", "F1", "F2", "R0", "R1", "R2"]) {
-          if (sampled[k].confidence < LOW_CONFIDENCE_THRESHOLD) lowKeys.add(k);
-        }
-
-        setOllStickers({
-          u9,
-          frontTop3: fTop3,
-          rightTop3: rTop3,
-          backTop3: ["green", "green", "green"],
-          leftTop3: ["green", "green", "green"],
-        });
-        setLowConfidenceKeys(lowKeys);
-        setOllFromShot2(false);
-
-        if (lookMode === "2look") {
-          const eoll = recognizeScannedEOLL(u9);
-          if (eoll) {
-            setOllEollMatch(eoll);
-            setOllLocked(true);
-            setStatusBanner(`Matched ${eoll.algCase.name} (1 shot)`);
-            trackerRef.current.markLocked(
-              `eoll:${eoll.algCase.id}:${eoll.auf}`,
-              nowMs,
-              2500,
-              true
-            );
-            setLockProgress(0);
-            return;
-          }
-        }
-
-        ollShot1Ref.current = { u9, frontTop3: fTop3, rightTop3: rTop3 };
-        setOllEollMatch(null);
-        setOllStep(2);
-        setOllLocked(false);
-        setStatusBanner("Shot 1 locked — rotate 180° (y2) for Back & Left.");
-        trackerRef.current.markLocked(
-          [...fTop3, ...rTop3].join(","),
-          nowMs,
-          700,
-          true
-        );
-        setLockProgress(0);
-      } else {
-        const shot1 = ollShot1Ref.current;
-        const lowKeys = new Set(lowConfidenceKeys);
-        (["B0", "B1", "B2"] as const).forEach((k, idx) => {
-          if (sampled[`F${idx}`].confidence < LOW_CONFIDENCE_THRESHOLD) {
-            lowKeys.add(k);
-          } else {
-            lowKeys.delete(k);
-          }
-        });
-        (["L0", "L1", "L2"] as const).forEach((k, idx) => {
-          if (sampled[`R${idx}`].confidence < LOW_CONFIDENCE_THRESHOLD) {
-            lowKeys.add(k);
-          } else {
-            lowKeys.delete(k);
-          }
-        });
-
-        setOllStickers((prev) => ({
-          u9: shot1?.u9 ?? prev.u9,
-          frontTop3: shot1?.frontTop3 ?? prev.frontTop3,
-          rightTop3: shot1?.rightTop3 ?? prev.rightTop3,
-          backTop3: fTop3,
-          leftTop3: rTop3,
-        }));
-        setLowConfidenceKeys(lowKeys);
-        setOllFromShot2(true);
-        setOllLocked(true);
-        setStatusBanner("Shot 2 locked.");
-        trackerRef.current.reset();
-        setLockProgress(0);
-      }
-    },
-    [lookMode, lowConfidenceKeys, mode, ollStep]
-  );
-
-  // Hands-free 10fps live preview + auto-capture stability loop
+  // Real-time guide-free ONNX cube detection + sticker reading loop
   useEffect(() => {
-    if (webcam.status !== "active" || calibrationOpen) {
-      setLiveColors({});
+    if (webcam.status !== "active" || modelState !== "ready") {
+      setDetectedCorners(null);
+      setDetectedColors(null);
       setLockProgress(0);
       return;
     }
 
-    const interval = setInterval(() => {
-      const sampled = sampleGuideStickers();
-      if (!sampled) return;
-      setLiveColors(sampled);
+    let cancelled = false;
+    let rafTimer: ReturnType<typeof setTimeout> | null = null;
 
-      if (!autoScan) {
-        setLockProgress(0);
-        return;
-      }
+    const tick = async () => {
+      if (cancelled) return;
+      const models = modelsRef.current;
+      const video = webcam.videoRef.current;
 
-      if (mode === "OLL" && ollLocked) {
-        setLockProgress(0);
-        return;
-      }
+      if (models && video && video.readyState >= 2) {
+        try {
+          if (!frameCanvasRef.current) {
+            const c = document.createElement("canvas");
+            c.width = FRAME_W;
+            c.height = FRAME_H;
+            frameCanvasRef.current = c;
+          }
+          if (!cropCanvasRef.current) {
+            cropCanvasRef.current = document.createElement("canvas");
+          }
 
-      const nowMs = Date.now();
-      const uCenterIsYellow =
-        sampled.U4.color === "yellow" && sampled.U4.confidence >= MIN_AUTO_CONFIDENCE;
+          const frameCanvas = frameCanvasRef.current;
+          const ctx = frameCanvas.getContext("2d", { willReadFrequently: true });
 
-      if (!uCenterIsYellow) {
-        const res = trackerRef.current.pushFrame({ key: "", valid: false, nowMs });
-        setLockProgress(res.progress);
-        return;
-      }
+          if (ctx && drawCoverFrame(ctx, video, FRAME_W, FRAME_H, flipHorizontal)) {
+            const found = await findCubeInCanvas(
+              models,
+              frameCanvas,
+              prevCornersRef.current,
+              cropCanvasRef.current
+            );
 
-      const fTop3: [CubeColorName, CubeColorName, CubeColorName] = [
-        sampled.F0.color,
-        sampled.F1.color,
-        sampled.F2.color,
-      ];
-      const rTop3: [CubeColorName, CubeColorName, CubeColorName] = [
-        sampled.R0.color,
-        sampled.R1.color,
-        sampled.R2.color,
-      ];
+            if (cancelled) return;
+            prevCornersRef.current = found.corners;
+            setDetectedCorners(found.corners);
 
-      if (mode === "PLL") {
-        const sideConfOk = ["F0", "F1", "F2", "R0", "R1", "R2"].every(
-          (k) => sampled[k].confidence >= MIN_AUTO_CONFIDENCE
-        );
-        const match = sideConfOk ? recognizeScannedPLL(fTop3, rTop3) : null;
-        const res = trackerRef.current.pushFrame({
-          key: match ? `${match.algCase.id}:${match.auf}` : "",
-          valid: Boolean(match),
-          nowMs,
-        });
-        setLockProgress(res.progress);
-        if (res.locked) {
-          commitFrame(sampled, nowMs);
+            if (found.corners) {
+              const pixels = ctx.getImageData(0, 0, FRAME_W, FRAME_H);
+              const probs = await readCubeStickersOnnx(
+                models,
+                pixels,
+                found.corners
+              );
+              if (cancelled) return;
+
+              const inside = insideImage(FRAME_W, FRAME_H, found.corners);
+              const obs = decodeObservationToPartialZ2(probs, inside);
+
+              if (obs) {
+                setDetectedColors(obs.cellColors);
+                const nowMs = Date.now();
+
+                if (mode === "PLL") {
+                  if (obs.seesYellowTop && obs.frontFace) {
+                    const match = matchPartialCube(
+                      obs.partial,
+                      "PLL",
+                      lookMode,
+                      obs.frontFace
+                    );
+                    const key = match ? `${match.algCase.id}:${match.auf}` : "";
+                    const stab = trackerRef.current.pushFrame({
+                      key,
+                      valid: Boolean(match),
+                      nowMs,
+                    });
+                    setLockProgress(stab.progress);
+
+                    if (stab.locked && match) {
+                      const nextPll = partialToPllStickers(
+                        obs.partial,
+                        obs.frontFace
+                      );
+                      if (nextPll) setPllStickers(nextPll);
+                      setAiMatch(match);
+                      setManualOverride(false);
+                      setStatusNote(`Detected ${match.algCase.name}`);
+                      trackerRef.current.markLocked(key, nowMs, 2500, true);
+                      setLockProgress(0);
+                    }
+                  } else {
+                    setStatusNote("Show the Yellow face and two side faces.");
+                    setLockProgress(0);
+                  }
+                } else {
+                  // OLL mode: accumulate Yellow-corner views from any angle automatically
+                  if (obs.seesYellowTop) {
+                    const merged = mergePartialCubes(
+                      partialRef.current,
+                      obs.partial
+                    );
+                    partialRef.current = merged;
+                    const regions = getObservedOllRegions(merged);
+                    setOllRegions(regions);
+
+                    const match = matchPartialCube(
+                      merged,
+                      "OLL",
+                      lookMode,
+                      obs.frontFace
+                    );
+                    const key = match ? `${match.algCase.id}:${match.auf}` : "";
+                    const stab = trackerRef.current.pushFrame({
+                      key,
+                      valid: Boolean(match),
+                      nowMs,
+                    });
+                    setLockProgress(stab.progress);
+
+                    if (stab.locked && match) {
+                      setOllStickers(partialToOllStickers(merged));
+                      setAiMatch(match);
+                      setManualOverride(false);
+                      setStatusNote(`Detected ${match.algCase.name}`);
+                      trackerRef.current.markLocked(key, nowMs, 2500, true);
+                      setLockProgress(0);
+                    } else if (!match) {
+                      const missing = (["U", "F", "R", "B", "L"] as const).filter(
+                        (r) => !regions[r]
+                      );
+                      if (missing.length > 0) {
+                        setStatusNote(
+                          "Turn the cube to show the opposite two side faces."
+                        );
+                      }
+                    }
+                  } else {
+                    setStatusNote("Tilt cube so the Yellow top face is visible.");
+                    setLockProgress(0);
+                  }
+                }
+              } else {
+                setDetectedColors(null);
+                setLockProgress(0);
+              }
+            } else {
+              setDetectedColors(null);
+              setLockProgress(0);
+            }
+          }
+        } catch {
+          // Swallow transient frame decode errors without crashing loop
         }
-        return;
       }
 
-      // OLL auto-capture
-      if (ollStep === 1) {
-        const activeKeys = [
-          "U0", "U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8",
-          "F0", "F1", "F2", "R0", "R1", "R2",
-        ];
-        const confOk = activeKeys.every(
-          (k) => sampled[k].confidence >= MIN_AUTO_CONFIDENCE
-        );
-        const maskKey = activeKeys
-          .map((k) => (sampled[k].color === "yellow" ? "1" : "0"))
-          .join("");
-        const res = trackerRef.current.pushFrame({
-          key: maskKey,
-          valid: confOk,
-          nowMs,
-        });
-        setLockProgress(res.progress);
-        if (res.locked) {
-          commitFrame(sampled, nowMs);
-        }
-      } else {
-        const sideKeys = ["F0", "F1", "F2", "R0", "R1", "R2"];
-        const confOk = sideKeys.every(
-          (k) => sampled[k].confidence >= MIN_AUTO_CONFIDENCE
-        );
-        const shot1 = ollShot1Ref.current;
-        const match =
-          confOk && shot1
-            ? recognizeScannedOLL({
-                u9: shot1.u9,
-                frontTop3: shot1.frontTop3,
-                rightTop3: shot1.rightTop3,
-                backTop3: fTop3,
-                leftTop3: rTop3,
-                fromShot2Hold: true,
-              })
-            : null;
-        const shot2SideKey = [...fTop3, ...rTop3].join(",");
-        const res = trackerRef.current.pushFrame({
-          key: shot2SideKey,
-          valid: Boolean(match),
-          nowMs,
-        });
-        setLockProgress(res.progress);
-        if (res.locked) {
-          commitFrame(sampled, nowMs);
-        }
+      if (!cancelled) {
+        rafTimer = setTimeout(() => void tick(), 65);
       }
-    }, 100);
+    };
 
-    return () => clearInterval(interval);
-  }, [
-    autoScan,
-    calibrationOpen,
-    commitFrame,
-    mode,
-    ollLocked,
-    ollStep,
-    sampleGuideStickers,
-    webcam.status,
-  ]);
+    void tick();
 
-  // Compute live match from current sticker state (works seamlessly for both webcam and tap-to-fix)
-  const matched: ScannedMatch | null = useMemo(
-    () =>
-      computeScannerMatch({
-        mode,
-        lookMode,
-        ollStep,
-        ollLocked,
-        ollFromShot2,
-        ollEollMatch,
-        pllStickers,
-        ollStickers,
-      }),
-    [lookMode, mode, ollEollMatch, ollFromShot2, ollLocked, ollStep, ollStickers, pllStickers]
-  );
+    return () => {
+      cancelled = true;
+      if (rafTimer !== null) clearTimeout(rafTimer);
+    };
+  }, [flipHorizontal, lookMode, mode, modelState, webcam.status, webcam.videoRef]);
+
+  // Manual tap-to-fix match (used when camera is off or user taps tiles to adjust)
+  const manualMatch: ScannedMatch | null = useMemo(() => {
+    if (mode === "PLL") {
+      return recognizeScannedPLL(pllStickers.frontTop3, pllStickers.rightTop3);
+    }
+    const full = recognizeScannedOLL({ ...ollStickers, fromShot2Hold: false });
+    if (full) return full;
+    if (lookMode === "2look") {
+      return recognizeScannedEOLL(ollStickers.u9);
+    }
+    return null;
+  }, [lookMode, mode, ollStickers, pllStickers]);
+
+  const matched = manualOverride ? manualMatch : aiMatch ?? manualMatch;
 
   const matchedPref = matched ? prefById.get(matched.algCase.id) : undefined;
   const hasCustomAlg = Boolean(
@@ -518,20 +437,19 @@ export function ScannerView() {
     });
   }
 
-  function handleManualCapture() {
-    const sampled = sampleGuideStickers();
-    if (!sampled) return;
-    commitFrame(sampled, Date.now());
-  }
-
   return (
     <div className="p-8 max-w-[1280px] mx-auto space-y-6">
-      {/* Header & controls */}
+      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <h1 className="text-xl font-semibold text-zinc-100">Alg Scanner</h1>
-          {colorCalibration && (
-            <StatusBadge tone="emerald">Calibrated</StatusBadge>
+          {modelState === "ready" && modelBackend && (
+            <StatusBadge tone="emerald">
+              AI tracking ({modelBackend.toUpperCase()})
+            </StatusBadge>
+          )}
+          {modelState === "loading" && (
+            <StatusBadge tone="amber">Loading ONNX models...</StatusBadge>
           )}
         </div>
 
@@ -544,22 +462,8 @@ export function ScannerView() {
               resetScan();
             }}
             options={[
-              { value: "PLL", label: "PLL · 1 shot" },
-              { value: "OLL", label: "OLL · 2 shots" },
-            ]}
-          />
-
-          <SegmentedControl<"auto" | "manual">
-            ariaLabel="Capture mode"
-            value={autoScan ? "auto" : "manual"}
-            onChange={(v) => {
-              setAutoScan(v === "auto");
-              trackerRef.current.reset();
-              setLockProgress(0);
-            }}
-            options={[
-              { value: "auto", label: "Auto-scan" },
-              { value: "manual", label: "Manual" },
+              { value: "PLL", label: "PLL · 1 glance" },
+              { value: "OLL", label: "OLL · 2 glances" },
             ]}
           />
 
@@ -571,16 +475,11 @@ export function ScannerView() {
             <FlipHorizontal2 className="h-3.5 w-3.5" />
             <span>Flip camera</span>
           </ActionButton>
-
-          <ActionButton size="sm" onClick={() => setCalibrationOpen(true)}>
-            <Palette className="h-3.5 w-3.5" />
-            <span>Calibrate colors</span>
-          </ActionButton>
         </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Webcam & Tilted 3-face Guide */}
+        {/* Left: Guide-free live webcam + AI tracked 3D skeleton */}
         <SurfaceCard className="lg:col-span-7 p-4 space-y-4">
           <div className="relative aspect-[4/3] w-full overflow-hidden rounded-lg bg-[#09090b] border border-white/[0.08]">
             <video
@@ -592,34 +491,43 @@ export function ScannerView() {
               } ${webcam.status === "active" ? "opacity-100" : "opacity-0"}`}
             />
 
-            <GuideOverlaySvg
-              width={SAMPLE_W}
-              height={SAMPLE_H}
-              mode={mode}
-              ollStep={ollStep}
-              liveColors={liveColors}
-              lockProgress={lockProgress}
-              lockRequired={trackerRef.current.requiredFrames}
-              isCalibration={calibrationOpen}
-            />
+            {webcam.status === "active" && (
+              <DetectedCubeOverlaySvg
+                width={FRAME_W}
+                height={FRAME_H}
+                corners={detectedCorners}
+                cellColors={detectedColors}
+                locked={Boolean(aiMatch)}
+                lockProgress={lockProgress}
+                lockRequired={trackerRef.current.requiredFrames}
+              />
+            )}
+
+            {webcam.status === "active" && modelState === "loading" && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60 text-xs text-zinc-200">
+                <Loader2 className="h-6 w-6 animate-spin text-zinc-300" />
+                <span>Loading 3×3 AI models...</span>
+              </div>
+            )}
 
             {webcam.status !== "active" && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center bg-[#09090b]/80">
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center bg-[#09090b]/85">
                 <Camera className="h-8 w-8 text-zinc-500" />
-                {webcam.error ? (
+                {webcam.error || modelError ? (
                   <p role="alert" className="max-w-sm text-xs text-red-400">
-                    {webcam.error}
+                    {webcam.error ?? modelError}
                   </p>
                 ) : (
                   <p className="max-w-sm text-xs text-zinc-400">
-                    Start your webcam to scan automatically hands-free, or tap
-                    stickers on the right to look up a case without a camera.
+                    Hold your stickered or stickerless cube anywhere in view —
+                    no guide box needed. Or tap stickers on the right without a
+                    camera.
                   </p>
                 )}
                 <ActionButton
                   variant="primary"
                   disabled={webcam.status === "starting"}
-                  onClick={() => void webcam.start()}
+                  onClick={() => void handleStartCamera()}
                 >
                   <Camera className="h-4 w-4" />
                   <span>
@@ -630,7 +538,7 @@ export function ScannerView() {
             )}
           </div>
 
-          {/* Camera toolbar */}
+          {/* Camera controls & OLL side coverage */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               {webcam.status === "active" ? (
@@ -638,14 +546,6 @@ export function ScannerView() {
                   <ActionButton size="sm" onClick={webcam.stop}>
                     <CameraOff className="h-3.5 w-3.5" />
                     <span>Stop camera</span>
-                  </ActionButton>
-                  <ActionButton
-                    size="sm"
-                    variant="default"
-                    onClick={handleManualCapture}
-                  >
-                    <Scan className="h-3.5 w-3.5" />
-                    <span>Manual capture</span>
                   </ActionButton>
                   <ActionButton size="sm" variant="ghost" onClick={resetScan}>
                     <RotateCcw className="h-3.5 w-3.5" />
@@ -657,13 +557,30 @@ export function ScannerView() {
                   size="sm"
                   variant="primary"
                   disabled={webcam.status === "starting"}
-                  onClick={() => void webcam.start()}
+                  onClick={() => void handleStartCamera()}
                 >
                   <Camera className="h-3.5 w-3.5" />
                   <span>Start camera</span>
                 </ActionButton>
               )}
             </div>
+
+            {mode === "OLL" && webcam.status === "active" && (
+              <div className="flex items-center gap-1.5 text-[11px] font-mono">
+                {(["U", "F", "R", "B", "L"] as const).map((r) => (
+                  <span
+                    key={r}
+                    className={`px-1.5 py-0.5 rounded border ${
+                      ollRegions[r]
+                        ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                        : "bg-zinc-900 text-zinc-500 border-white/10"
+                    }`}
+                  >
+                    {r}
+                  </span>
+                ))}
+              </div>
+            )}
 
             {webcam.devices.length > 1 && (
               <select
@@ -681,12 +598,15 @@ export function ScannerView() {
             )}
           </div>
 
-          {statusBanner && (
-            <div className="surface-inset rounded-lg px-3 py-2 text-xs text-zinc-300 flex items-center justify-between gap-2">
-              <span>{statusBanner}</span>
-              {mode === "OLL" && ollStep === 2 && !ollLocked && (
-                <StatusBadge tone="amber">Waiting for Shot 2 (y2)</StatusBadge>
-              )}
+          {modelError && webcam.status === "active" && (
+            <p role="alert" className="text-xs text-red-400">
+              {modelError}
+            </p>
+          )}
+
+          {statusNote && (
+            <div className="surface-inset rounded-lg px-3 py-2 text-xs text-zinc-300">
+              {statusNote}
             </div>
           )}
         </SurfaceCard>
@@ -698,20 +618,14 @@ export function ScannerView() {
               mode={mode}
               pllStickers={pllStickers}
               ollStickers={ollStickers}
-              lowConfidenceKeys={lowConfidenceKeys}
+              lowConfidenceKeys={EMPTY_LOW_CONF}
               onChangePll={(next) => {
                 setPllStickers(next);
-                setLowConfidenceKeys(new Set());
+                setManualOverride(true);
               }}
               onChangeOll={(next) => {
                 setOllStickers(next);
-                setOllFromShot2((prev) => nextOllFromShot2OnManualEdit(prev));
-                if (ollStep === 2 && !ollLocked) {
-                  setOllStep(1);
-                  trackerRef.current.reset();
-                }
-                setOllEollMatch(null);
-                setLowConfidenceKeys(new Set());
+                setManualOverride(true);
               }}
             />
           </SurfaceCard>
@@ -781,24 +695,14 @@ export function ScannerView() {
               <div className="py-8 text-center space-y-1.5">
                 <p className="text-sm font-medium text-zinc-300">No case matched</p>
                 <p className="text-xs text-zinc-500">
-                  Hold your cube inside the guide or tap any sticker above to
-                  adjust colors.
+                  Show your cube anywhere in the webcam frame or tap stickers
+                  above.
                 </p>
               </div>
             )}
           </SurfaceCard>
         </div>
       </div>
-
-      <CalibrationModal
-        open={calibrationOpen}
-        currentCalibration={colorCalibration}
-        cameraActive={webcam.status === "active"}
-        sampleCenters={sampleCenters}
-        onSave={(cal) => setColorCalibration(cal)}
-        onReset={() => setColorCalibration(null)}
-        onClose={() => setCalibrationOpen(false)}
-      />
     </div>
   );
 }

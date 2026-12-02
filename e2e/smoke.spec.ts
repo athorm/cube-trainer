@@ -133,7 +133,7 @@ test.describe("CubeLens Phases 0-1 smoke suite", () => {
     await expect(page.getByTestId("scanner-alg")).toContainText("M2 U M2");
 
     // OLL: switch mode and tap U6, F2, R2, B2 -> OLL 27 (Sune)
-    await page.getByRole("radio", { name: "OLL · 2 shots" }).click();
+    await page.getByRole("radio", { name: "OLL · 2 glances" }).click();
     await page.getByTestId("oll-tile-U6").click();
     await page.getByTestId("oll-tile-F2").click();
     await page.getByTestId("oll-tile-R2").click();
