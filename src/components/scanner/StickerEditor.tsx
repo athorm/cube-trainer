@@ -1,8 +1,7 @@
 "use client";
 
 import { CUBE_COLOR_HEX, type CubeColorName } from "@/lib/vision/color";
-import { SIDE_CYCLE_Z2 } from "@/lib/vision/recognize";
-import type { ScannerMode } from "@/components/scanner/GuideOverlaySvg";
+import { SIDE_CYCLE_Z2, type ScannerMode } from "@/lib/vision/recognize";
 
 export interface PllStickers {
   frontTop3: [CubeColorName, CubeColorName, CubeColorName];

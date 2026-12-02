@@ -1,12 +1,10 @@
 "use client";
 
 import { useRef, useState } from "react";
-import Link from "next/link";
-import { Download, RotateCcw, Trash2, Upload } from "lucide-react";
+import { Download, Trash2, Upload } from "lucide-react";
 import {
   ActionButton,
   SegmentedControl,
-  StatusBadge,
   SurfaceCard,
 } from "@/components/ui/primitives";
 import {
@@ -24,13 +22,11 @@ export function SettingsView() {
     inspectionEnabled,
     timerHoldMs,
     scramblePreviewMode,
-    colorCalibration,
     setLookMode,
     setInspectionEnabled,
     setTimerHoldMs,
     setScramblePreviewMode,
     setActiveSessionId,
-    setColorCalibration,
   } = useSettingsStore();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -140,7 +136,7 @@ export function SettingsView() {
           />
         </div>
 
-        <div className="py-4 flex items-center justify-between gap-4">
+        <div className="pt-4 flex items-center justify-between gap-4">
           <div>
             <div className="text-sm font-medium text-zinc-100">Scramble preview</div>
             <div className="text-xs text-zinc-500">
@@ -157,36 +153,6 @@ export function SettingsView() {
               { value: "hidden", label: "Hidden" },
             ]}
           />
-        </div>
-
-        <div className="pt-4 flex items-center justify-between gap-4">
-          <div>
-            <div className="text-sm font-medium text-zinc-100">Scanner color calibration</div>
-            <div className="text-xs text-zinc-500">
-              6-center CIE LAB targets for webcam recognition
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <StatusBadge tone={colorCalibration ? "emerald" : "neutral"}>
-              {colorCalibration ? "Calibrated" : "Default"}
-            </StatusBadge>
-            {colorCalibration && (
-              <ActionButton
-                size="sm"
-                variant="ghost"
-                onClick={() => setColorCalibration(null)}
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>Reset</span>
-              </ActionButton>
-            )}
-            <Link
-              href="/scanner"
-              className="inline-flex items-center justify-center h-8 px-2.5 text-xs rounded-lg bg-zinc-900/90 text-zinc-200 border border-white/10 hover:bg-zinc-800/90 transition-colors"
-            >
-              Open scanner
-            </Link>
-          </div>
         </div>
       </SurfaceCard>
 

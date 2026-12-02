@@ -11,7 +11,6 @@ import {
 } from "lucide-react";
 import { TwistyPlayer } from "@/components/cube/TwistyPlayer";
 import { DetectedCubeOverlaySvg } from "@/components/scanner/DetectedCubeOverlaySvg";
-import type { ScannerMode } from "@/components/scanner/GuideOverlaySvg";
 import {
   StickerEditor,
   type OllStickers,
@@ -51,6 +50,7 @@ import {
   recognizeScannedOLL,
   recognizeScannedPLL,
   type ScannedMatch,
+  type ScannerMode,
 } from "@/lib/vision/recognize";
 import { StabilityTracker } from "@/lib/vision/stability";
 import { useSettingsStore } from "@/store/settings";

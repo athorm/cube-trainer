@@ -10,8 +10,8 @@ import {
   recognizeScannedOLL1Corner,
   recognizeScannedPLL,
   type ScannedMatch,
+  type ScannerMode,
 } from "@/lib/vision/recognize";
-import type { ScannerMode } from "@/components/scanner/GuideOverlaySvg";
 import type { FaceColor } from "@/types/cube";
 
 export type Point = [number, number];
@@ -387,19 +387,6 @@ export function decodeObservationToPartialZ2(
   };
 }
 
-export function mergePartialCubes(
-  prev: PartialCubeZ2,
-  next: PartialCubeZ2
-): PartialCubeZ2 {
-  const out = [...prev];
-  for (let i = 0; i < 54; i++) {
-    if (next[i] !== null) {
-      out[i] = next[i];
-    }
-  }
-  return out;
-}
-
 function readRow(
   partial: PartialCubeZ2,
   indices: readonly [number, number, number]
@@ -510,22 +497,4 @@ export function matchPartialCube(
   }
 
   return null;
-}
-
-/** Reports which of the 5 OLL regions (U, F, R, B, L) are populated in `partial`. */
-export function getObservedOllRegions(partial: PartialCubeZ2): {
-  U: boolean;
-  F: boolean;
-  R: boolean;
-  B: boolean;
-  L: boolean;
-} {
-  const uOk = [0, 1, 2, 3, 5, 6, 7, 8].every((i) => partial[i] !== null);
-  return {
-    U: uOk,
-    F: readRow(partial, SIDE_TOP_INDICES.F) !== null,
-    R: readRow(partial, SIDE_TOP_INDICES.R) !== null,
-    B: readRow(partial, SIDE_TOP_INDICES.B) !== null,
-    L: readRow(partial, SIDE_TOP_INDICES.L) !== null,
-  };
 }

@@ -10,6 +10,8 @@ import {
 import type { CubeColorName } from "@/lib/vision/color";
 import type { AlgCase } from "@/types/cube";
 
+export type ScannerMode = "PLL" | "OLL";
+
 export type PreAuf = "" | "U" | "U2" | "U'";
 
 export interface ScannedMatch {
