@@ -46,6 +46,7 @@ interface ScrambleVerifyModalProps {
   open: boolean;
   scramble: string;
   onVerified: () => void;
+  onMismatch?: () => void;
   onClose: () => void;
 }
 
@@ -53,6 +54,7 @@ export function ScrambleVerifyModal({
   open,
   scramble,
   onVerified,
+  onMismatch,
   onClose,
 }: ScrambleVerifyModalProps) {
   const webcam = useWebcam();
@@ -80,11 +82,17 @@ export function ScrambleVerifyModal({
   const frameCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const cropCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const prevCornersRef = useRef<Point[] | null>(null);
+  const wasOpenRef = useRef(false);
   const onVerifiedRef = useRef(onVerified);
+  const onMismatchRef = useRef(onMismatch);
 
   useEffect(() => {
     onVerifiedRef.current = onVerified;
   }, [onVerified]);
+
+  useEffect(() => {
+    onMismatchRef.current = onMismatch;
+  }, [onMismatch]);
 
   const handleClose = useCallback(() => {
     stopWebcam();
@@ -100,21 +108,27 @@ export function ScrambleVerifyModal({
     setCoverage(EMPTY_COVERAGE);
     setDetectedCorners(null);
     setDetectedColors(null);
+    setModelError(null);
     setResult(null);
     void startWebcam();
   }, [startWebcam]);
 
-  // Open/close lifecycle: auto-start camera on open, stop cleanly on close
+  // Open/close lifecycle: auto-start camera on open, stop cleanly on close (skip initial mount when closed)
   useEffect(() => {
     if (!open) {
-      stopWebcam();
+      if (wasOpenRef.current) {
+        stopWebcam();
+        wasOpenRef.current = false;
+      }
       return;
     }
+    wasOpenRef.current = true;
     accRef.current.reset();
     prevCornersRef.current = null;
     setCoverage(EMPTY_COVERAGE);
     setDetectedCorners(null);
     setDetectedColors(null);
+    setModelError(null);
     setResult(null);
     void startWebcam();
     return () => {
@@ -222,6 +236,8 @@ export function ScrambleVerifyModal({
                   stopWebcam();
                   if (verification.matched) {
                     onVerifiedRef.current();
+                  } else {
+                    onMismatchRef.current?.();
                   }
                   return;
                 }
@@ -407,6 +423,20 @@ export function ScrambleVerifyModal({
                 </div>
 
                 <div className="flex items-center gap-2">
+                  {webcam.devices.length > 1 && (
+                    <select
+                      aria-label="Select webcam"
+                      value={webcam.activeDeviceId}
+                      onChange={(e) => void webcam.switchDevice(e.target.value)}
+                      className="h-8 rounded-lg bg-zinc-900 border border-white/10 px-2.5 text-xs text-zinc-200 focus:outline-none focus:border-white/25"
+                    >
+                      {webcam.devices.map((d, idx) => (
+                        <option key={d.deviceId} value={d.deviceId}>
+                          {d.label || `Camera ${idx + 1}`}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   <ActionButton
                     size="sm"
                     variant={flipHorizontal ? "primary" : "ghost"}
@@ -421,6 +451,12 @@ export function ScrambleVerifyModal({
                   </ActionButton>
                 </div>
               </div>
+
+              {modelError && webcamStatus === "active" && (
+                <p role="alert" className="text-xs text-red-400">
+                  {modelError}
+                </p>
+              )}
 
               <p className="text-xs text-zinc-400">
                 Hold your cube in view and show any{" "}

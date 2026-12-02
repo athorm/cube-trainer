@@ -410,6 +410,7 @@ export function TimerView() {
         open={verifyOpen}
         scramble={scramble}
         onVerified={() => setScrambleVerified(true)}
+        onMismatch={() => setScrambleVerified(false)}
         onClose={() => setVerifyOpen(false)}
       />
     </div>

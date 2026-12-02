@@ -291,54 +291,71 @@ export function ScannerView() {
                       (frame.seesYellowTop ? frame.frontFace : null);
 
                     if (targetSlot) {
-                      const f2lRes = recognizeScannedF2L(
-                        f2lAccRef.current.getStateZ2(),
-                        targetSlot
+                      const stateZ2 = f2lAccRef.current.getStateZ2();
+                      const hasUFace = [0, 1, 2, 3, 5, 6, 7, 8].every(
+                        (i) => stateZ2[i] !== null
                       );
-                      if (f2lRes.status === "matched") {
-                        const key = `${f2lRes.match.algCase.id}:${f2lRes.match.auf}`;
-                        const stab = trackerRef.current.pushFrame({
-                          key,
-                          valid: true,
-                          nowMs,
-                        });
-                        setLockProgress(stab.progress);
-                        if (stab.locked) {
-                          f2lLockedRef.current = true;
-                          setF2lCorner(f2lRes.corner);
-                          setF2lEdge(f2lRes.edge);
-                          setAiMatch(f2lRes.match);
-                          setManualOverride(false);
-                          setStatusNote(
-                            `Detected ${f2lRes.match.algCase.name} (${SLOT_COLOR_LABEL[targetSlot]} slot) — click Scan next after executing.`
-                          );
-                          setLockProgress(0);
-                        }
-                      } else if (f2lRes.status === "need_back_glimpse") {
-                        f2lLockedSlotRef.current = targetSlot;
-                        const sideHint =
-                          f2lRes.neededSides.length === 1
-                            ? f2lRes.neededSides[0] === "B"
-                              ? "back"
-                              : "left"
-                            : "back / left";
+                      if (!hasUFace) {
+                        trackerRef.current.pushFrame({ key: "", valid: false, nowMs });
                         setStatusNote(
-                          `${SLOT_COLOR_LABEL[targetSlot]} slot locked — tilt slightly to glimpse the ${sideHint} top row.`
-                        );
-                        setLockProgress(0);
-                      } else if (f2lRes.status === "solved") {
-                        f2lLockedSlotRef.current = null;
-                        setStatusNote(
-                          "Front-right F2L slot is already solved — rotate an unsolved slot to Front-Right."
+                          "Hold steady with Yellow on top — reading FR slot..."
                         );
                         setLockProgress(0);
                       } else {
-                        setStatusNote(
-                          "Target FR corner or edge is in another F2L slot — bring both pieces to U or FR."
-                        );
-                        setLockProgress(0);
+                        const f2lRes = recognizeScannedF2L(stateZ2, targetSlot);
+                        if (f2lRes.status === "matched") {
+                          const key = `${f2lRes.match.algCase.id}:${f2lRes.match.auf}`;
+                          const stab = trackerRef.current.pushFrame({
+                            key,
+                            valid: true,
+                            nowMs,
+                          });
+                          setLockProgress(stab.progress);
+                          if (stab.locked) {
+                            f2lLockedRef.current = true;
+                            setF2lCorner(f2lRes.corner);
+                            setF2lEdge(f2lRes.edge);
+                            setAiMatch(f2lRes.match);
+                            setManualOverride(false);
+                            setStatusNote(
+                              `Detected ${f2lRes.match.algCase.name} (${SLOT_COLOR_LABEL[targetSlot]} slot) — click Scan next after executing.`
+                            );
+                            setLockProgress(0);
+                          } else {
+                            setStatusNote(
+                              `Reading ${f2lRes.match.algCase.name}...`
+                            );
+                          }
+                        } else if (f2lRes.status === "need_back_glimpse") {
+                          trackerRef.current.pushFrame({ key: "", valid: false, nowMs });
+                          f2lLockedSlotRef.current = targetSlot;
+                          const sideHint =
+                            f2lRes.neededSides.length === 1
+                              ? f2lRes.neededSides[0] === "B"
+                                ? "back"
+                                : "left"
+                              : "back / left";
+                          setStatusNote(
+                            `${SLOT_COLOR_LABEL[targetSlot]} slot locked — tilt slightly to glimpse the ${sideHint} top row.`
+                          );
+                          setLockProgress(0);
+                        } else if (f2lRes.status === "solved") {
+                          trackerRef.current.pushFrame({ key: "", valid: false, nowMs });
+                          f2lLockedSlotRef.current = null;
+                          setStatusNote(
+                            "Front-right F2L slot is already solved — rotate an unsolved slot to Front-Right."
+                          );
+                          setLockProgress(0);
+                        } else {
+                          trackerRef.current.pushFrame({ key: "", valid: false, nowMs });
+                          setStatusNote(
+                            "Target FR corner or edge is in another F2L slot — bring both pieces to U or FR."
+                          );
+                          setLockProgress(0);
+                        }
                       }
                     } else {
+                      trackerRef.current.pushFrame({ key: "", valid: false, nowMs });
                       setStatusNote(
                         "Hold Yellow on top with your target unsolved F2L slot in Front-Right."
                       );

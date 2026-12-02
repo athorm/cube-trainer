@@ -71,6 +71,7 @@ describe("CubeAccumulator (54-sticker Bayesian multi-glance fusion)", () => {
       L: false,
       B: false,
     });
+    expect(acc.getStateWca().filter((v) => v !== null)).toHaveLength(27);
     expect(acc.getFullStateWca()).toBeNull();
 
     // Glance 2: D+L+B corner (3 frames)
