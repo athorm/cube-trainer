@@ -29,7 +29,7 @@ export function SolveList({ solves }: SolveListProps) {
   }
 
   return (
-    <SurfaceCard className="flex flex-col h-[280px]">
+    <SurfaceCard className="flex flex-col h-[310px]">
       <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/[0.07]">
         <h2 className="text-xs font-medium text-zinc-300">Solves</h2>
         <span className="font-mono text-xs text-zinc-500 tabular-nums">

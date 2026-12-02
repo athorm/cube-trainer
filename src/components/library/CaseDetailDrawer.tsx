@@ -101,7 +101,7 @@ export function CaseDetailDrawer({
 
         {/* Single live 3D player (CFOP yellow-top via z2) */}
         <div className="surface-inset rounded-xl p-3 space-y-3">
-          <div className="h-[240px] w-full">
+          <div className="h-[300px] w-full">
             <TwistyPlayer
               alg={activeAlg}
               setupAlg={setupAlg}

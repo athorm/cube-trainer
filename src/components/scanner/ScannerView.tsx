@@ -748,7 +748,7 @@ export function ScannerView() {
                   </p>
                 </div>
 
-                <div className="h-[260px] surface-inset rounded-xl p-2">
+                <div className="h-[340px] surface-inset rounded-xl p-2.5">
                   <TwistyPlayer
                     alg={activeAlg}
                     setupAlg={setupWithFront}

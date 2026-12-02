@@ -347,11 +347,11 @@ export function TimerView() {
           isRunning ? "opacity-10 pointer-events-none" : "opacity-100"
         }`}
       >
-        <div className="lg:col-span-5">
+        <div className="lg:col-span-4">
           <SolveList solves={solves} />
         </div>
 
-        <SurfaceCard className="lg:col-span-4 p-4 flex flex-col justify-between h-[280px]">
+        <SurfaceCard className="lg:col-span-4 p-4 flex flex-col justify-between h-[310px]">
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-medium text-zinc-300">Session stats</h2>
             <span className="font-mono text-xs text-zinc-500 tabular-nums">
@@ -408,7 +408,7 @@ export function TimerView() {
           </table>
         </SurfaceCard>
 
-        <SurfaceCard className="lg:col-span-3 p-4 flex flex-col justify-between h-[280px]">
+        <SurfaceCard className="lg:col-span-4 p-4 flex flex-col justify-between h-[310px]">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-xs font-medium text-zinc-300">Preview</h2>
             <SegmentedControl<ScramblePreviewMode>

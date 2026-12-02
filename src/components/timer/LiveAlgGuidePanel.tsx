@@ -344,7 +344,7 @@ export function LiveAlgGuidePanel({
     >
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
         {/* Left: Larger live webcam feed */}
-        <div className="md:col-span-5 space-y-2">
+        <div className="md:col-span-4 space-y-2">
           <div className="relative w-full aspect-[4/3] overflow-hidden rounded-lg bg-[#09090b] border border-white/[0.08]">
             <video
               ref={webcam.videoRef}
@@ -497,8 +497,8 @@ export function LiveAlgGuidePanel({
         </div>
 
         {/* Right: 3D cube showing exact face orientation for the alg */}
-        <div className="md:col-span-3 flex flex-col items-center gap-1.5">
-          <div className="w-full h-[210px] surface-inset rounded-xl p-1.5 flex items-center justify-center">
+        <div className="md:col-span-4 flex flex-col items-center gap-1.5">
+          <div className="w-full h-[290px] surface-inset rounded-xl p-2 flex items-center justify-center">
             {locked ? (
               <TwistyPlayer
                 alg={activeAlg}
