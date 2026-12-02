@@ -1,16 +1,24 @@
 import { getAlgCaseById, OLL_CASES } from "@/data/algs";
 import { applyMoves, getStateFromMoves, invertMoves } from "@/lib/cube/engine";
 import {
+  F2L_CORNER_SLOTS,
+  F2L_EDGE_SLOTS,
+  formatF2LFingerprint,
   getEOLLFingerprint,
+  lookupF2LFingerprint,
   lookupOLL1CornerFingerprint,
   lookupOLLFingerprint,
   lookupPLL2SideFingerprint,
+  type F2lCornerPose,
+  type F2lCornerSlot,
+  type F2lEdgePose,
+  type F2lEdgeSlot,
   type RecognitionMatch,
 } from "@/lib/cube/fingerprints";
 import type { CubeColorName } from "@/lib/vision/color";
 import type { AlgCase } from "@/types/cube";
 
-export type ScannerMode = "PLL" | "OLL";
+export type ScannerMode = "PLL" | "OLL" | "F2L";
 
 export type PreAuf = "" | "U" | "U2" | "U'";
 
@@ -183,4 +191,226 @@ export function recognizeScannedEOLL(
 
   const { preAuf, preAufLabel } = preAufFromOffset(match.auf);
   return { algCase, auf: match.auf, preAuf, preAufLabel };
+}
+
+export type F2lScanResult =
+  | {
+      status: "matched";
+      match: ScannedMatch;
+      corner: F2lCornerPose;
+      edge: F2lEdgePose;
+    }
+  | { status: "solved" }
+  | {
+      status: "need_back_glimpse";
+      missing: ("corner" | "edge")[];
+      neededSides: ("B" | "L")[];
+    }
+  | { status: "not_in_u_or_fr" };
+
+type SideFaceId = "F" | "R" | "B" | "L";
+
+const SIDE_SHIFT: Record<SideFaceId, 0 | 1 | 2 | 3> = {
+  F: 0,
+  R: 1,
+  B: 2,
+  L: 3,
+};
+
+const SIDE_COLOR_Z2: Record<SideFaceId, CubeColorName> = {
+  F: "green",
+  R: "orange",
+  B: "blue",
+  L: "red",
+};
+
+const NEXT_SIDE: Record<SideFaceId, SideFaceId> = {
+  F: "R",
+  R: "B",
+  B: "L",
+  L: "F",
+};
+
+const CW_FACE = [6, 3, 0, 7, 4, 1, 8, 5, 2] as const;
+const CCW_FACE = [2, 5, 8, 1, 4, 7, 0, 3, 6] as const;
+
+function rotatePartialYOnce(
+  src: readonly (CubeColorName | null)[]
+): (CubeColorName | null)[] {
+  const out = Array<CubeColorName | null>(54).fill(null);
+  for (let i = 0; i < 9; i++) {
+    out[i] = src[CW_FACE[i]]; // U rotates CW
+    out[27 + i] = src[27 + CCW_FACE[i]]; // D rotates CCW
+    out[18 + i] = src[9 + i]; // new F <- old R
+    out[9 + i] = src[45 + i]; // new R <- old B
+    out[45 + i] = src[36 + i]; // new B <- old L
+    out[36 + i] = src[18 + i]; // new L <- old F
+  }
+  return out;
+}
+
+function rotatePartialY(
+  src: readonly (CubeColorName | null)[],
+  times: number
+): (CubeColorName | null)[] {
+  let cur = [...src];
+  for (let t = 0; t < times; t++) {
+    cur = rotatePartialYOnce(cur);
+  }
+  return cur;
+}
+
+const F2L_CORNER_KEYS: readonly F2lCornerSlot[] = ["UFR", "UFL", "UBL", "UBR", "DFR"];
+const F2L_EDGE_KEYS: readonly F2lEdgeSlot[] = ["UF", "UR", "UB", "UL", "FR"];
+
+function matchCornerTupleCW(
+  s0: CubeColorName | null,
+  s1: CubeColorName | null,
+  s2: CubeColorName | null,
+  dColor: CubeColorName,
+  fColor: CubeColorName,
+  rColor: CubeColorName
+): 0 | 1 | 2 | null {
+  const triple = [s0, s1, s2] as const;
+  const knownCount = (s0 ? 1 : 0) + (s1 ? 1 : 0) + (s2 ? 1 : 0);
+  if (knownCount < 2) return null;
+
+  if (knownCount === 3) {
+    if (s0 === dColor && s1 === fColor && s2 === rColor) return 0;
+    if (s1 === dColor && s2 === fColor && s0 === rColor) return 1;
+    if (s2 === dColor && s0 === fColor && s1 === rColor) return 2;
+    return null;
+  }
+
+  for (let k = 0; k < 3; k++) {
+    const a = triple[k];
+    const b = triple[(k + 1) % 3];
+    if (!a || !b) continue;
+    if (a === dColor && b === fColor) return k as 0 | 1 | 2;
+    if (a === fColor && b === rColor) return ((k + 2) % 3) as 0 | 1 | 2;
+    if (a === rColor && b === dColor) return ((k + 1) % 3) as 0 | 1 | 2;
+  }
+  return null;
+}
+
+/**
+ * Recognizes an F2L case directly from an explicit corner and edge pose (used by F2lPieceEditor).
+ */
+export function recognizeF2LPose(
+  corner: F2lCornerPose,
+  edge: F2lEdgePose
+): ScannedMatch | null {
+  const fp = formatF2LFingerprint(corner, edge);
+  const match = lookupF2LFingerprint(fp);
+  if (!match) return null;
+  const algCase = getAlgCaseById(match.caseId);
+  if (!algCase) return null;
+  const { preAuf, preAufLabel } = preAufFromOffset(match.auf);
+  return { algCase, auf: match.auf, preAuf, preAufLabel };
+}
+
+/**
+ * Recognizes the Front-Right (FR) F2L pair from a partial CFOP z2 state (1-glance when both
+ * pieces are front-visible via 2-sticker CW chirality, or 2-glance after glimpsing B/L).
+ */
+export function recognizeScannedF2L(
+  partialZ2: readonly (CubeColorName | null)[],
+  targetFrontFace: SideFaceId
+): F2lScanResult {
+  const rotated = rotatePartialY(partialZ2, SIDE_SHIFT[targetFrontFace]);
+  const dColor: CubeColorName = "white";
+  const fColor = SIDE_COLOR_Z2[targetFrontFace];
+  const rColor = SIDE_COLOR_Z2[NEXT_SIDE[targetFrontFace]];
+  const cornerColors = new Set<CubeColorName>([dColor, fColor, rColor]);
+  const edgeColors = new Set<CubeColorName>([fColor, rColor]);
+
+  let cornerPose: F2lCornerPose | null = null;
+  for (const slot of F2L_CORNER_KEYS) {
+    const [i0, i1, i2] = F2L_CORNER_SLOTS[slot];
+    const ori = matchCornerTupleCW(
+      rotated[i0],
+      rotated[i1],
+      rotated[i2],
+      dColor,
+      fColor,
+      rColor
+    );
+    if (ori !== null) {
+      cornerPose = { slot, ori };
+      break;
+    }
+  }
+
+  let edgePose: F2lEdgePose | null = null;
+  for (const slot of F2L_EDGE_KEYS) {
+    const [i0, i1] = F2L_EDGE_SLOTS[slot];
+    const c0 = rotated[i0];
+    const c1 = rotated[i1];
+    if (!c0 || !c1) continue;
+    if (c0 === fColor && c1 === rColor) {
+      edgePose = { slot, ori: 0 };
+      break;
+    }
+    if (c0 === rColor && c1 === fColor) {
+      edgePose = { slot, ori: 1 };
+      break;
+    }
+  }
+
+  if (cornerPose && edgePose) {
+    if (
+      cornerPose.slot === "DFR" &&
+      cornerPose.ori === 0 &&
+      edgePose.slot === "FR" &&
+      edgePose.ori === 0
+    ) {
+      return { status: "solved" };
+    }
+    const match = recognizeF2LPose(cornerPose, edgePose);
+    if (match) {
+      return { status: "matched", match, corner: cornerPose, edge: edgePose };
+    }
+    return { status: "not_in_u_or_fr" };
+  }
+
+  const missing: ("corner" | "edge")[] = [];
+  const neededSideSet = new Set<"B" | "L">();
+
+  if (!cornerPose) {
+    const [u0, l0, b2] = F2L_CORNER_SLOTS.UBL;
+    const ublVals = [rotated[u0], rotated[l0], rotated[b2]];
+    const ublKnown = ublVals.filter((v): v is CubeColorName => v !== null);
+    const ublPossible =
+      ublKnown.length < 2 && ublKnown.every((v) => cornerColors.has(v));
+    if (ublPossible) {
+      missing.push("corner");
+      if (!rotated[l0]) neededSideSet.add("L");
+      if (!rotated[b2]) neededSideSet.add("B");
+    }
+  }
+
+  if (!edgePose) {
+    const [u1, b1] = F2L_EDGE_SLOTS.UB;
+    const ubPossible =
+      !rotated[b1] && (!rotated[u1] || edgeColors.has(rotated[u1]));
+    const [u3, l1] = F2L_EDGE_SLOTS.UL;
+    const ulPossible =
+      !rotated[l1] && (!rotated[u3] || edgeColors.has(rotated[u3]));
+
+    if (ubPossible || ulPossible) {
+      missing.push("edge");
+      if (ubPossible) neededSideSet.add("B");
+      if (ulPossible) neededSideSet.add("L");
+    }
+  }
+
+  if (missing.length > 0) {
+    return {
+      status: "need_back_glimpse",
+      missing,
+      neededSides: Array.from(neededSideSet),
+    };
+  }
+
+  return { status: "not_in_u_or_fr" };
 }
