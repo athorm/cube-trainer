@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { TwistyPlayer } from "@/components/cube/TwistyPlayer";
 import { DetectedCubeOverlaySvg } from "@/components/scanner/DetectedCubeOverlaySvg";
+import { F2lPieceEditor } from "@/components/scanner/F2lPieceEditor";
 import {
   StickerEditor,
   type OllStickers,
@@ -29,7 +30,10 @@ import {
   invertMoves,
   isValidAlg,
 } from "@/lib/cube/engine";
+import type { F2lCornerPose, F2lEdgePose } from "@/lib/cube/fingerprints";
 import { db, upsertAlgPref } from "@/lib/db";
+import { CubeAccumulator } from "@/lib/vision/accumulator";
+import { drawCoverFrame } from "@/lib/vision/canvas";
 import type { CubeColorName } from "@/lib/vision/color";
 import {
   decodeObservationToPartialZ2,
@@ -46,7 +50,9 @@ import {
   type OnnxCubeModels,
 } from "@/lib/vision/onnxRunner";
 import {
+  recognizeF2LPose,
   recognizeScannedEOLL,
+  recognizeScannedF2L,
   recognizeScannedOLL,
   recognizeScannedPLL,
   type ScannedMatch,
@@ -78,41 +84,15 @@ const INITIAL_OLL: OllStickers = {
   leftTop3: ["green", "green", "green"],
 };
 
-function drawCoverFrame(
-  ctx: CanvasRenderingContext2D,
-  video: HTMLVideoElement,
-  dstW: number,
-  dstH: number,
-  flipHorizontal: boolean
-): boolean {
-  const vw = video.videoWidth;
-  const vh = video.videoHeight;
-  if (!vw || !vh) return false;
+const INITIAL_F2L_CORNER: F2lCornerPose = { slot: "DFR", ori: 0 };
+const INITIAL_F2L_EDGE: F2lEdgePose = { slot: "FR", ori: 0 };
 
-  const srcAspect = vw / vh;
-  const dstAspect = dstW / dstH;
-  let sx = 0;
-  let sy = 0;
-  let sw = vw;
-  let sh = vh;
-
-  if (srcAspect > dstAspect) {
-    sw = vh * dstAspect;
-    sx = (vw - sw) / 2;
-  } else {
-    sh = vw / dstAspect;
-    sy = (vh - sh) / 2;
-  }
-
-  ctx.save();
-  if (flipHorizontal) {
-    ctx.translate(dstW, 0);
-    ctx.scale(-1, 1);
-  }
-  ctx.drawImage(video, sx, sy, sw, sh, 0, 0, dstW, dstH);
-  ctx.restore();
-  return true;
-}
+const SLOT_COLOR_LABEL: Record<SideFace, string> = {
+  F: "Green / Orange",
+  R: "Orange / Blue",
+  B: "Blue / Red",
+  L: "Red / Green",
+};
 
 function partialToPllStickers(
   partial: PartialCubeZ2,
@@ -185,6 +165,8 @@ export function ScannerView() {
 
   const [pllStickers, setPllStickers] = useState<PllStickers>(INITIAL_PLL);
   const [ollStickers, setOllStickers] = useState<OllStickers>(INITIAL_OLL);
+  const [f2lCorner, setF2lCorner] = useState<F2lCornerPose>(INITIAL_F2L_CORNER);
+  const [f2lEdge, setF2lEdge] = useState<F2lEdgePose>(INITIAL_F2L_EDGE);
   const [statusNote, setStatusNote] = useState<string | null>(null);
 
   const modelsRef = useRef<OnnxCubeModels | null>(null);
@@ -192,6 +174,9 @@ export function ScannerView() {
   const cropCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const prevCornersRef = useRef<Point[] | null>(null);
   const trackerRef = useRef(new StabilityTracker(3));
+  const f2lAccRef = useRef<CubeAccumulator>(new CubeAccumulator({ minFaceletFrames: 2 }));
+  const f2lLockedSlotRef = useRef<SideFace | null>(null);
+  const f2lLockedRef = useRef(false);
 
   const prefsList = useLiveQuery(() => db.algPrefs.toArray(), []) ?? EMPTY_PREFS;
   const prefById = useMemo(
@@ -222,6 +207,9 @@ export function ScannerView() {
 
   const resetScan = useCallback(() => {
     trackerRef.current.reset();
+    f2lAccRef.current.reset();
+    f2lLockedSlotRef.current = null;
+    f2lLockedRef.current = false;
     prevCornersRef.current = null;
     setAiMatch(null);
     setManualOverride(false);
@@ -287,72 +275,92 @@ export function ScannerView() {
               if (cancelled) return;
 
               const inside = insideImage(FRAME_W, FRAME_H, found.corners);
-              const obs = decodeObservationToPartialZ2(probs, inside);
 
-              if (obs) {
-                setDetectedColors(obs.cellColors);
-                const nowMs = Date.now();
+              if (mode === "F2L") {
+                if (f2lLockedRef.current) {
+                  // Frozen after lock until user clicks "Scan next" so alg execution does not poison back-layer stickers
+                  const previewObs = decodeObservationToPartialZ2(probs, inside);
+                  setDetectedColors(previewObs ? previewObs.cellColors : null);
+                } else {
+                  const frame = f2lAccRef.current.pushFrame(probs, inside);
+                  if (frame) {
+                    setDetectedColors(frame.cellColors);
+                    const nowMs = Date.now();
+                    const targetSlot =
+                      f2lLockedSlotRef.current ??
+                      (frame.seesYellowTop ? frame.frontFace : null);
 
-                if (mode === "PLL") {
-                  if (obs.seesYellowTop && obs.frontFace) {
-                    const match = matchPartialCube(
-                      obs.partial,
-                      "PLL",
-                      lookMode,
-                      obs.frontFace
-                    );
-                    const key = match ? `${match.algCase.id}:${match.auf}` : "";
-                    const stab = trackerRef.current.pushFrame({
-                      key,
-                      valid: Boolean(match),
-                      nowMs,
-                    });
-                    setLockProgress(stab.progress);
-
-                    if (stab.locked && match) {
-                      const nextPll = partialToPllStickers(
-                        obs.partial,
-                        obs.frontFace
+                    if (targetSlot) {
+                      const f2lRes = recognizeScannedF2L(
+                        f2lAccRef.current.getStateZ2(),
+                        targetSlot
                       );
-                      if (nextPll) setPllStickers(nextPll);
-                      setAiMatch(match);
-                      setManualOverride(false);
-                      setStatusNote(`Detected ${match.algCase.name}`);
-                      trackerRef.current.markLocked(key, nowMs, 2500, true);
-                      setLockProgress(0);
-                    } else if (!match) {
-                      const nextPll = partialToPllStickers(
-                        obs.partial,
-                        obs.frontFace
-                      );
-                      const solved =
-                        nextPll &&
-                        nextPll.frontTop3.every((c) => c === nextPll.frontTop3[0]) &&
-                        nextPll.rightTop3.every((c) => c === nextPll.rightTop3[0]);
-                      if (solved) {
-                        setStatusNote("Last layer looks solved — no PLL needed.");
+                      if (f2lRes.status === "matched") {
+                        const key = `${f2lRes.match.algCase.id}:${f2lRes.match.auf}`;
+                        const stab = trackerRef.current.pushFrame({
+                          key,
+                          valid: true,
+                          nowMs,
+                        });
+                        setLockProgress(stab.progress);
+                        if (stab.locked) {
+                          f2lLockedRef.current = true;
+                          setF2lCorner(f2lRes.corner);
+                          setF2lEdge(f2lRes.edge);
+                          setAiMatch(f2lRes.match);
+                          setManualOverride(false);
+                          setStatusNote(
+                            `Detected ${f2lRes.match.algCase.name} (${SLOT_COLOR_LABEL[targetSlot]} slot) — click Scan next after executing.`
+                          );
+                          setLockProgress(0);
+                        }
+                      } else if (f2lRes.status === "need_back_glimpse") {
+                        f2lLockedSlotRef.current = targetSlot;
+                        const sideHint =
+                          f2lRes.neededSides.length === 1
+                            ? f2lRes.neededSides[0] === "B"
+                              ? "back"
+                              : "left"
+                            : "back / left";
+                        setStatusNote(
+                          `${SLOT_COLOR_LABEL[targetSlot]} slot locked — tilt slightly to glimpse the ${sideHint} top row.`
+                        );
+                        setLockProgress(0);
+                      } else if (f2lRes.status === "solved") {
+                        f2lLockedSlotRef.current = null;
+                        setStatusNote(
+                          "Front-right F2L slot is already solved — rotate an unsolved slot to Front-Right."
+                        );
+                        setLockProgress(0);
+                      } else {
+                        setStatusNote(
+                          "Target FR corner or edge is in another F2L slot — bring both pieces to U or FR."
+                        );
+                        setLockProgress(0);
                       }
+                    } else {
+                      setStatusNote(
+                        "Hold Yellow on top with your target unsolved F2L slot in Front-Right."
+                      );
+                      setLockProgress(0);
                     }
                   } else {
-                    setStatusNote("Show the Yellow top face and two side faces.");
+                    setDetectedColors(null);
                     setLockProgress(0);
                   }
-                } else {
-                  // OLL mode: single-glance recognition from Yellow top + any 2 adjacent sides
-                  if (obs.seesYellowTop) {
-                    const allYellowTop = [0, 1, 2, 3, 5, 6, 7, 8].every(
-                      (i) =>
-                        obs.partial[i] === "yellow" || obs.partial[i] === "white"
-                    );
-                    if (allYellowTop) {
-                      setStatusNote(
-                        "Top face is already Yellow — switch to PLL to scan the last layer."
-                      );
-                      setLockProgress(0);
-                    } else {
+                }
+              } else {
+                const obs = decodeObservationToPartialZ2(probs, inside);
+
+                if (obs) {
+                  setDetectedColors(obs.cellColors);
+                  const nowMs = Date.now();
+
+                  if (mode === "PLL") {
+                    if (obs.seesYellowTop && obs.frontFace) {
                       const match = matchPartialCube(
                         obs.partial,
-                        "OLL",
+                        "PLL",
                         lookMode,
                         obs.frontFace
                       );
@@ -365,30 +373,86 @@ export function ScannerView() {
                       setLockProgress(stab.progress);
 
                       if (stab.locked && match) {
-                        setOllStickers(ollStickersFromMatch(match));
+                        const nextPll = partialToPllStickers(
+                          obs.partial,
+                          obs.frontFace
+                        );
+                        if (nextPll) setPllStickers(nextPll);
                         setAiMatch(match);
                         setManualOverride(false);
                         setStatusNote(`Detected ${match.algCase.name}`);
                         trackerRef.current.markLocked(key, nowMs, 2500, true);
                         setLockProgress(0);
                       } else if (!match) {
-                        setStatusNote(
+                        const nextPll = partialToPllStickers(
+                          obs.partial,
                           obs.frontFace
-                            ? "Hold steady with Yellow on top — reading OLL pattern..."
-                            : "Show the Yellow top face and two adjacent side faces."
                         );
+                        const solved =
+                          nextPll &&
+                          nextPll.frontTop3.every((c) => c === nextPll.frontTop3[0]) &&
+                          nextPll.rightTop3.every((c) => c === nextPll.rightTop3[0]);
+                        if (solved) {
+                          setStatusNote("Last layer looks solved — no PLL needed.");
+                        }
                       }
+                    } else {
+                      setStatusNote("Show the Yellow top face and two side faces.");
+                      setLockProgress(0);
                     }
                   } else {
-                    setStatusNote(
-                      "Tilt cube so the Yellow top face and two side faces are visible."
-                    );
-                    setLockProgress(0);
+                    // OLL mode: single-glance recognition from Yellow top + any 2 adjacent sides
+                    if (obs.seesYellowTop) {
+                      const allYellowTop = [0, 1, 2, 3, 5, 6, 7, 8].every(
+                        (i) =>
+                          obs.partial[i] === "yellow" || obs.partial[i] === "white"
+                      );
+                      if (allYellowTop) {
+                        setStatusNote(
+                          "Top face is already Yellow — switch to PLL to scan the last layer."
+                        );
+                        setLockProgress(0);
+                      } else {
+                        const match = matchPartialCube(
+                          obs.partial,
+                          "OLL",
+                          lookMode,
+                          obs.frontFace
+                        );
+                        const key = match ? `${match.algCase.id}:${match.auf}` : "";
+                        const stab = trackerRef.current.pushFrame({
+                          key,
+                          valid: Boolean(match),
+                          nowMs,
+                        });
+                        setLockProgress(stab.progress);
+
+                        if (stab.locked && match) {
+                          setOllStickers(ollStickersFromMatch(match));
+                          setAiMatch(match);
+                          setManualOverride(false);
+                          setStatusNote(`Detected ${match.algCase.name}`);
+                          trackerRef.current.markLocked(key, nowMs, 2500, true);
+                          setLockProgress(0);
+                        } else if (!match) {
+                          setStatusNote(
+                            obs.frontFace
+                              ? "Hold steady with Yellow on top — reading OLL pattern..."
+                              : "Show the Yellow top face and two adjacent side faces."
+                          );
+                        }
+                      }
+                    } else {
+                      setStatusNote(
+                        "Tilt cube so the Yellow top face and two side faces are visible."
+                      );
+                      setLockProgress(0);
+                    }
                   }
+                } else {
+                  setDetectedColors(null);
+                  setLockProgress(0);
                 }
-              } else {
-                setDetectedColors(null);
-                setLockProgress(0);
               }
             } else {
               setDetectedColors(null);
@@ -413,10 +477,13 @@ export function ScannerView() {
     };
   }, [flipHorizontal, lookMode, mode, modelState, webcam.status, webcam.videoRef]);
 
-  // Manual tap-to-fix match (used when camera is off or user taps tiles to adjust)
+  // Manual tap-to-fix match (used when camera is off or user adjusts stickers/pieces)
   const manualMatch: ScannedMatch | null = useMemo(() => {
     if (mode === "PLL") {
       return recognizeScannedPLL(pllStickers.frontTop3, pllStickers.rightTop3);
+    }
+    if (mode === "F2L") {
+      return recognizeF2LPose(f2lCorner, f2lEdge);
     }
     const full = recognizeScannedOLL({ ...ollStickers, fromShot2Hold: false });
     if (full) return full;
@@ -424,7 +491,7 @@ export function ScannerView() {
       return recognizeScannedEOLL(ollStickers.u9);
     }
     return null;
-  }, [lookMode, mode, ollStickers, pllStickers]);
+  }, [f2lCorner, f2lEdge, lookMode, mode, ollStickers, pllStickers]);
 
   const matched = manualOverride ? manualMatch : aiMatch ?? manualMatch;
 
@@ -477,6 +544,7 @@ export function ScannerView() {
             options={[
               { value: "PLL", label: "PLL · 1 glance" },
               { value: "OLL", label: "OLL · 1 glance" },
+              { value: "F2L", label: "F2L · FR slot" },
             ]}
           />
 
@@ -610,20 +678,35 @@ export function ScannerView() {
         {/* Right: Tap-to-fix stickers + Match Result */}
         <div className="lg:col-span-5 space-y-4">
           <SurfaceCard className="p-4">
-            <StickerEditor
-              mode={mode}
-              pllStickers={pllStickers}
-              ollStickers={ollStickers}
-              lowConfidenceKeys={EMPTY_LOW_CONF}
-              onChangePll={(next) => {
-                setPllStickers(next);
-                setManualOverride(true);
-              }}
-              onChangeOll={(next) => {
-                setOllStickers(next);
-                setManualOverride(true);
-              }}
-            />
+            {mode === "F2L" ? (
+              <F2lPieceEditor
+                corner={f2lCorner}
+                edge={f2lEdge}
+                onChangeCorner={(next) => {
+                  setF2lCorner(next);
+                  setManualOverride(true);
+                }}
+                onChangeEdge={(next) => {
+                  setF2lEdge(next);
+                  setManualOverride(true);
+                }}
+              />
+            ) : (
+              <StickerEditor
+                mode={mode}
+                pllStickers={pllStickers}
+                ollStickers={ollStickers}
+                lowConfidenceKeys={EMPTY_LOW_CONF}
+                onChangePll={(next) => {
+                  setPllStickers(next);
+                  setManualOverride(true);
+                }}
+                onChangeOll={(next) => {
+                  setOllStickers(next);
+                  setManualOverride(true);
+                }}
+              />
+            )}
           </SurfaceCard>
 
           <SurfaceCard className="p-5 space-y-4">
