@@ -79,11 +79,11 @@ export function SettingsView() {
   }
 
   return (
-    <div className="p-8 max-w-2xl mx-auto space-y-6">
+    <div className="p-4 sm:p-6 md:p-8 max-w-2xl mx-auto space-y-5 md:space-y-6">
       <h1 className="text-xl font-semibold text-zinc-100">Settings</h1>
 
-      <SurfaceCard className="p-5 divide-y divide-white/[0.07]">
-        <div className="pb-4 flex items-center justify-between gap-4">
+      <SurfaceCard className="p-4 sm:p-5 divide-y divide-white/[0.07]">
+        <div className="pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
           <div>
             <div className="text-sm font-medium text-zinc-100">Algorithm set</div>
             <div className="text-xs text-zinc-500">
@@ -101,7 +101,7 @@ export function SettingsView() {
           />
         </div>
 
-        <div className="py-4 flex items-center justify-between gap-4">
+        <div className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
           <div>
             <div className="text-sm font-medium text-zinc-100">WCA inspection</div>
             <div className="text-xs text-zinc-500">
@@ -119,11 +119,11 @@ export function SettingsView() {
           />
         </div>
 
-        <div className="py-4 flex items-center justify-between gap-4">
+        <div className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
           <div>
             <div className="text-sm font-medium text-zinc-100">Hold delay</div>
             <div className="text-xs text-zinc-500">
-              Time to hold Space before timer arms
+              Time to hold Space or touch before timer arms
             </div>
           </div>
           <SegmentedControl<string>
@@ -138,7 +138,7 @@ export function SettingsView() {
           />
         </div>
 
-        <div className="py-4 flex items-center justify-between gap-4">
+        <div className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
           <div>
             <div className="text-sm font-medium text-zinc-100">Scramble preview</div>
             <div className="text-xs text-zinc-500">
@@ -157,7 +157,7 @@ export function SettingsView() {
           />
         </div>
 
-        <div className="pt-4 flex items-center justify-between gap-4">
+        <div className="pt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
           <div>
             <div className="text-sm font-medium text-zinc-100">3D cube style</div>
             <div className="text-xs text-zinc-500">

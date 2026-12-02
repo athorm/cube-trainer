@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/layout/AppShell";
@@ -20,7 +20,14 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   title: `${APP_NAME} — 3×3 Speedcubing Timer & CFOP Trainer`,
   description:
-    "Desktop 3×3 Rubik's cube timer, WCA scramble generator, CFOP algorithm library, and case trainer.",
+    "3×3 Rubik's cube timer, WCA scramble generator, AI camera scanner, CFOP algorithm library, and case trainer.",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#09090b",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

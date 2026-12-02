@@ -8,6 +8,7 @@ import {
   Loader2,
   RotateCcw,
   ShieldAlert,
+  SwitchCamera,
   X,
 } from "lucide-react";
 import { DetectedCubeOverlaySvg } from "@/components/scanner/DetectedCubeOverlaySvg";
@@ -316,7 +317,7 @@ export function ScrambleVerifyModal({
         if (e.target === e.currentTarget) handleClose();
       }}
     >
-      <div className="anim-modal w-full max-w-xl rounded-2xl bg-[#111114] border border-white/10 shadow-[0_24px_60px_rgba(0,0,0,0.65)] overflow-hidden">
+      <div className="anim-modal w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl bg-[#111114] border border-white/10 shadow-[0_24px_60px_rgba(0,0,0,0.65)]">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/[0.08]">
           <div className="flex items-center gap-2.5">
@@ -472,6 +473,15 @@ export function ScrambleVerifyModal({
                       className="max-w-[180px]"
                     />
                   )}
+                  <ActionButton
+                    size="sm"
+                    variant="ghost"
+                    aria-label="Switch front or rear camera"
+                    onClick={() => void webcam.toggleFacingMode()}
+                  >
+                    <SwitchCamera className="h-3.5 w-3.5" />
+                    <span>{webcam.facingMode === "environment" ? "Rear" : "Front"}</span>
+                  </ActionButton>
                   <ActionButton
                     size="sm"
                     variant={flipHorizontal ? "primary" : "ghost"}

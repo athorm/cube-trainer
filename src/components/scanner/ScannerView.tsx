@@ -8,6 +8,7 @@ import {
   FlipHorizontal2,
   Loader2,
   RotateCcw,
+  SwitchCamera,
 } from "lucide-react";
 import { TwistyPlayer } from "@/components/cube/TwistyPlayer";
 import { DetectedCubeOverlaySvg } from "@/components/scanner/DetectedCubeOverlaySvg";
@@ -552,7 +553,7 @@ export function ScannerView() {
   }
 
   return (
-    <div className="p-8 max-w-[1280px] mx-auto space-y-6">
+    <div className="p-4 sm:p-6 md:p-8 max-w-[1280px] mx-auto space-y-5 md:space-y-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
@@ -665,6 +666,15 @@ export function ScannerView() {
                   <ActionButton size="sm" variant="ghost" onClick={resetScan}>
                     <RotateCcw className="h-3.5 w-3.5" />
                     <span>Scan next</span>
+                  </ActionButton>
+                  <ActionButton
+                    size="sm"
+                    variant="ghost"
+                    aria-label="Switch front or rear camera"
+                    onClick={() => void webcam.toggleFacingMode()}
+                  >
+                    <SwitchCamera className="h-3.5 w-3.5" />
+                    <span>{webcam.facingMode === "environment" ? "Rear" : "Front"}</span>
                   </ActionButton>
                 </>
               ) : (

@@ -72,7 +72,7 @@ export function StatsView() {
   }
 
   return (
-    <div className="p-8 max-w-[1280px] mx-auto space-y-6">
+    <div className="p-4 sm:p-6 md:p-8 max-w-[1280px] mx-auto space-y-5 md:space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-xl font-semibold text-zinc-100">Stats</h1>
 
@@ -146,7 +146,7 @@ export function StatsView() {
       <SurfaceCard className="overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-white/[0.07]">
           <h2 className="text-xs font-medium text-zinc-300">History</h2>
-          <div className="relative w-64">
+          <div className="relative w-full sm:w-64">
             <Search className="h-3.5 w-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"

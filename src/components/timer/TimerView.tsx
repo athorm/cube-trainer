@@ -30,6 +30,15 @@ import type { Penalty, ScramblePreviewMode, Session, Solve } from "@/types/cube"
 const EMPTY_SESSIONS: Session[] = [];
 const EMPTY_SOLVES: Solve[] = [];
 
+function isInteractiveTouchTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest(
+      "button, a, input, select, textarea, [role='combobox'], [role='listbox'], [role='radio'], [data-testid='live-alg-guide']"
+    )
+  );
+}
+
 export function TimerView() {
   const {
     inspectionEnabled,
@@ -180,21 +189,21 @@ export function TimerView() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col px-8 py-6 gap-6 max-w-[1200px] mx-auto">
+    <div className="min-h-screen flex flex-col px-4 py-4 sm:px-6 md:px-8 md:py-6 gap-5 md:gap-6 max-w-[1200px] mx-auto">
       {/* Top bar: session controls & scramble */}
       <header
-        className={`space-y-4 transition-opacity duration-150 ${
+        className={`space-y-3 md:space-y-4 transition-opacity duration-150 ${
           isRunning ? "opacity-10 pointer-events-none" : "opacity-100"
         }`}
       >
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 md:gap-4">
           <SessionBar
             sessions={sessions}
             activeSessionId={effectiveSessionId}
             onSelectSession={setActiveSessionId}
             disabled={isRunning || isInspecting}
           />
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             {inspectionEnabled && (
               <StatusBadge tone="amber">15s inspection</StatusBadge>
             )}
@@ -256,21 +265,39 @@ export function TimerView() {
           </div>
         </div>
 
-        <div className="surface-inset rounded-xl px-5 py-3.5 text-center">
+        <div className="surface-inset rounded-xl px-4 py-3 md:px-5 md:py-3.5 text-center">
           <p
             data-testid="scramble-display"
-            className="font-mono text-lg md:text-xl tracking-wide text-zinc-100 select-all"
+            className="font-mono text-base sm:text-lg md:text-xl tracking-wide text-zinc-100 select-all break-words"
           >
             {scramble || "Generating scramble..."}
           </p>
         </div>
       </header>
 
-      {/* Center timer stage — intentionally quiet and high-contrast */}
-      <section className="flex-1 flex flex-col items-center justify-center py-6 select-none">
+      {/* Center timer stage — supports Spacebar AND touch-hold on mobile/tablets */}
+      <section
+        data-testid="timer-touch-zone"
+        onPointerDown={(e) => {
+          if (e.pointerType === "mouse" && e.button !== 0) return;
+          if (isInteractiveTouchTarget(e.target)) return;
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // Ignore synthetic pointer events in tests
+          }
+          timer.pressDown();
+        }}
+        onPointerUp={(e) => {
+          if (isInteractiveTouchTarget(e.target)) return;
+          timer.pressUp();
+        }}
+        onPointerCancel={() => timer.cancelHold()}
+        className="flex-1 flex flex-col items-center justify-center py-8 md:py-6 min-h-[200px] select-none touch-none cursor-pointer"
+      >
         <div
           data-testid="timer-display"
-          className={`font-mono text-7xl md:text-8xl font-semibold tracking-tight tabular-nums leading-none transition-colors duration-75 ${digitColor}`}
+          className={`font-mono text-6xl sm:text-7xl md:text-8xl font-semibold tracking-tight tabular-nums leading-none transition-colors duration-75 ${digitColor}`}
         >
           {displayText}
         </div>
@@ -320,12 +347,12 @@ export function TimerView() {
               </ActionButton>
             </>
           ) : (
-            <span className="text-xs text-zinc-500 font-mono">
+            <span className="text-xs text-zinc-500 font-mono text-center">
               {inspectionEnabled
-                ? "Press Space for 15s inspection"
+                ? "Tap timer or press Space for 15s inspection"
                 : timerHoldMs > 0
-                  ? `Hold Space (${timerHoldMs}ms) to start`
-                  : "Press Space to start"}
+                  ? `Hold timer or Space (${timerHoldMs}ms) to start`
+                  : "Tap timer or press Space to start"}
             </span>
           )}
         </div>

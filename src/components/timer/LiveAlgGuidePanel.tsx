@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Camera, FlipHorizontal2, Loader2, RotateCcw } from "lucide-react";
+import { Camera, FlipHorizontal2, Loader2, RotateCcw, SwitchCamera } from "lucide-react";
 import { TwistyPlayer } from "@/components/cube/TwistyPlayer";
 import { DetectedCubeOverlaySvg } from "@/components/scanner/DetectedCubeOverlaySvg";
 import {
@@ -390,6 +390,18 @@ export function LiveAlgGuidePanel({
 
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
+              <ActionButton
+                size="sm"
+                variant="ghost"
+                aria-label="Switch front or rear camera"
+                onClick={(e) => {
+                  void webcam.toggleFacingMode();
+                  e.currentTarget.blur();
+                }}
+              >
+                <SwitchCamera className="h-3.5 w-3.5" />
+                <span>{webcam.facingMode === "environment" ? "Rear" : "Front"}</span>
+              </ActionButton>
               <ActionButton
                 size="sm"
                 variant={flipHorizontal ? "primary" : "ghost"}

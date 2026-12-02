@@ -181,7 +181,7 @@ export function TrainerView() {
           : "text-zinc-100";
 
   return (
-    <div className="p-8 max-w-[1280px] mx-auto space-y-6">
+    <div className="p-4 sm:p-6 md:p-8 max-w-[1280px] mx-auto space-y-5 md:space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-baseline gap-3">
           <h1 className="text-xl font-semibold text-zinc-100">Trainer</h1>
@@ -190,7 +190,7 @@ export function TrainerView() {
           </span>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <SegmentedControl<AlgSet>
             ariaLabel="Trainer set"
             value={activeSet}
@@ -306,9 +306,37 @@ export function TrainerView() {
                   </p>
                 </div>
 
-                <div className="py-4 flex flex-col items-center gap-4 select-none">
+                <div
+                  data-testid="trainer-touch-zone"
+                  onPointerDown={(e) => {
+                    if (e.pointerType === "mouse" && e.button !== 0) return;
+                    if (
+                      e.target instanceof Element &&
+                      e.target.closest("button, a, input")
+                    ) {
+                      return;
+                    }
+                    try {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    } catch {
+                      // Ignore synthetic pointer events
+                    }
+                    timer.pressDown();
+                  }}
+                  onPointerUp={(e) => {
+                    if (
+                      e.target instanceof Element &&
+                      e.target.closest("button, a, input")
+                    ) {
+                      return;
+                    }
+                    timer.pressUp();
+                  }}
+                  onPointerCancel={() => timer.cancelHold()}
+                  className="py-4 flex flex-col items-center gap-4 select-none touch-none cursor-pointer"
+                >
                   <div
-                    className={`font-mono text-6xl font-semibold tabular-nums tracking-tight ${digitColor}`}
+                    className={`font-mono text-5xl sm:text-6xl font-semibold tabular-nums tracking-tight ${digitColor}`}
                   >
                     {formatTimeMs(
                       timer.phase === "running"

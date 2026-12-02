@@ -35,6 +35,15 @@ function NavIcon({ icon }: { icon: NavRoute["icon"] }) {
   }
 }
 
+const MOBILE_LABELS: Record<NavRoute["href"], string> = {
+  "/": "Timer",
+  "/scanner": "Scanner",
+  "/trainer": "Trainer",
+  "/library": "Library",
+  "/stats": "Stats",
+  "/settings": "Settings",
+};
+
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { sidebarCollapsed, setSidebarCollapsed } = useSettingsStore();
@@ -65,7 +74,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <aside
         aria-label="Primary navigation"
         aria-hidden={sidebarCollapsed}
-        className={`shrink-0 overflow-hidden bg-[#0c0c0f] transition-[width,border-color] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
+        className={`hidden md:block shrink-0 overflow-hidden bg-[#0c0c0f] transition-[width,border-color] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
           sidebarCollapsed
             ? "w-0 border-r border-transparent"
             : "w-[220px] border-r border-white/[0.08]"
@@ -145,7 +154,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </aside>
 
-      {/* Floating reopen button when sidebar is collapsed to full screen */}
+      {/* Floating reopen button when desktop sidebar is collapsed to full screen */}
       <button
         type="button"
         aria-label="Expand sidebar"
@@ -155,7 +164,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           setSidebarCollapsed(false);
           e.currentTarget.blur();
         }}
-        className={`fixed top-4 left-4 z-40 flex h-8 w-8 items-center justify-center rounded-lg bg-[#121216]/90 border border-white/12 text-zinc-300 shadow-[0_6px_20px_rgba(0,0,0,0.45)] hover:bg-zinc-800 hover:text-zinc-100 hover:border-white/20 active:scale-95 transition-[opacity,transform,background-color] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25 ${
+        className={`hidden md:flex fixed top-4 left-4 z-40 h-8 w-8 items-center justify-center rounded-lg bg-[#121216]/90 border border-white/12 text-zinc-300 shadow-[0_6px_20px_rgba(0,0,0,0.45)] hover:bg-zinc-800 hover:text-zinc-100 hover:border-white/20 active:scale-95 transition-[opacity,transform,background-color] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25 ${
           sidebarCollapsed
             ? "opacity-100 translate-x-0 pointer-events-auto"
             : "opacity-0 -translate-x-2 pointer-events-none"
@@ -164,7 +173,43 @@ export function AppShell({ children }: { children: ReactNode }) {
         <PanelLeftOpen className="h-4 w-4" />
       </button>
 
-      <main className="flex-1 min-w-0">{children}</main>
+      <main className="flex-1 min-w-0 pb-20 md:pb-0">{children}</main>
+
+      {/* Mobile bottom tab navigation (< md) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-white/[0.08] bg-[#0c0c0f]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+      >
+        <div className="grid grid-cols-6">
+          {NAV_ROUTES.map((route) => {
+            const active =
+              route.href === "/"
+                ? pathname === "/"
+                : pathname.startsWith(route.href);
+            return (
+              <Link
+                key={route.href}
+                href={route.href}
+                aria-current={active ? "page" : undefined}
+                className={`flex flex-col items-center justify-center gap-1 min-h-[56px] px-1 py-2 text-[10px] font-medium transition-colors ${
+                  active
+                    ? "text-zinc-100"
+                    : "text-zinc-500 active:text-zinc-200"
+                }`}
+              >
+                <span
+                  className={`flex h-7 w-10 items-center justify-center rounded-full transition-colors ${
+                    active ? "bg-white/[0.1] text-zinc-100" : "bg-transparent"
+                  }`}
+                >
+                  <NavIcon icon={route.icon} />
+                </span>
+                <span className="truncate">{MOBILE_LABELS[route.href] ?? route.label}</span>
+              </Link>
+            );
+          })}
+        </div>
+      </nav>
     </div>
   );
 }

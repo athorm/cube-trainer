@@ -196,4 +196,55 @@ test.describe("CubeLens Phases 0-1 smoke suite", () => {
 
     expect(errors).toEqual([]);
   });
+
+  test("Mobile layout (390x844) shows bottom nav, supports touch-hold timer, and has zero horizontal overflow", async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (err) => errors.push(err.message));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await expect(page.getByTestId("scramble-display")).not.toHaveText(
+      "Generating scramble..."
+    );
+
+    const mobileNav = page.getByRole("navigation", { name: "Mobile navigation" });
+    await expect(mobileNav).toBeVisible();
+    await expect(
+      page.getByRole("complementary", { name: "Primary navigation" })
+    ).toBeHidden();
+
+    // Pointer-hold on timer touch zone (>= 300ms) -> release -> tap to stop records a solve
+    const touchZone = page.getByTestId("timer-touch-zone");
+    const box = await touchZone.boundingBox();
+    expect(box).not.toBeNull();
+    const cx = box!.x + box!.width / 2;
+    const cy = box!.y + box!.height / 2;
+
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.waitForTimeout(360);
+    await page.mouse.up();
+    await page.waitForTimeout(180);
+    await page.mouse.down();
+    await page.mouse.up();
+
+    await expect(page.getByTestId("stat-current-single")).not.toHaveText("—");
+
+    // Verify all 6 routes fit cleanly within 390px mobile viewport without horizontal overflow
+    for (const tabName of ["Scanner", "Trainer", "Library", "Stats", "Settings", "Timer"]) {
+      await mobileNav.getByRole("link", { name: tabName, exact: true }).click();
+      await page.waitForTimeout(120);
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth
+      );
+      expect(overflow, `Horizontal overflow on mobile tab "${tabName}"`).toBeLessThanOrEqual(1);
+    }
+
+    expect(errors).toEqual([]);
+  });
 });
