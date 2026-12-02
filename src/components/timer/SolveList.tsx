@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Copy, Trash2, X } from "lucide-react";
+import { Copy, ShieldCheck, Trash2, X } from "lucide-react";
 import { ActionButton, StatusBadge, SurfaceCard } from "@/components/ui/primitives";
 import { deleteSolve, updateSolvePenalty } from "@/lib/db";
 import { effectiveTimeMs, formatTimeMs } from "@/lib/stats";
@@ -64,7 +64,7 @@ export function SolveList({ solves }: SolveListProps) {
                   #{number}
                 </span>
                 <span
-                  className={`font-mono font-medium tabular-nums flex-1 ${
+                  className={`font-mono font-medium tabular-nums flex-1 flex items-center gap-1.5 ${
                     solve.penalty === "DNF"
                       ? "text-red-400"
                       : solve.penalty === "+2"
@@ -72,7 +72,13 @@ export function SolveList({ solves }: SolveListProps) {
                         : "text-zinc-100"
                   }`}
                 >
-                  {display}
+                  <span>{display}</span>
+                  {solve.verified && (
+                    <ShieldCheck
+                      className="h-3 w-3 text-emerald-400 shrink-0"
+                      aria-label="Verified scramble"
+                    />
+                  )}
                 </span>
                 <span className="font-mono text-[11px] text-zinc-500 truncate max-w-[160px]">
                   {solve.scramble}
@@ -96,6 +102,9 @@ export function SolveList({ solves }: SolveListProps) {
                 <StatusBadge tone={selectedSolve.penalty === "DNF" ? "red" : "amber"}>
                   {selectedSolve.penalty}
                 </StatusBadge>
+              )}
+              {selectedSolve.verified && (
+                <StatusBadge tone="emerald">Verified</StatusBadge>
               )}
             </div>
             <button

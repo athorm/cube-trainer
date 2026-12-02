@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Check, Copy, RefreshCw, Trash2 } from "lucide-react";
+import { Check, Copy, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { TwistyPlayer } from "@/components/cube/TwistyPlayer";
+import { ScrambleVerifyModal } from "@/components/timer/ScrambleVerifyModal";
 import { SessionBar } from "@/components/timer/SessionBar";
 import { SolveList } from "@/components/timer/SolveList";
 import {
@@ -40,6 +41,8 @@ export function TimerView() {
 
   const [scramble, setScramble] = useState("");
   const [copied, setCopied] = useState(false);
+  const [verifyOpen, setVerifyOpen] = useState(false);
+  const [scrambleVerified, setScrambleVerified] = useState(false);
 
   const sessions =
     useLiveQuery(() => db.sessions.orderBy("createdAt").toArray(), []) ??
@@ -77,6 +80,7 @@ export function TimerView() {
   const loadNewScramble = useCallback(async () => {
     const next = await generateScramble333();
     setScramble(next);
+    setScrambleVerified(false);
   }, []);
 
   useEffect(() => {
@@ -93,16 +97,17 @@ export function TimerView() {
         timeMs,
         penalty,
         scramble,
+        verified: scrambleVerified || undefined,
       });
       await loadNewScramble();
     },
-    [loadNewScramble, scramble]
+    [loadNewScramble, scramble, scrambleVerified]
   );
 
   const timer = useTimerMachine({
     holdMs: timerHoldMs,
     inspectionEnabled,
-    enabled: Boolean(effectiveSessionId),
+    enabled: Boolean(effectiveSessionId) && !verifyOpen,
     onComplete: (res) => {
       void handleComplete(res);
     },
@@ -183,6 +188,21 @@ export function TimerView() {
             {inspectionEnabled && (
               <StatusBadge tone="amber">15s inspection</StatusBadge>
             )}
+            {scrambleVerified && (
+              <StatusBadge tone="emerald">Verified</StatusBadge>
+            )}
+            <ActionButton
+              size="sm"
+              variant={scrambleVerified ? "ghost" : "default"}
+              disabled={!scramble || isRunning || isInspecting}
+              onClick={(e) => {
+                setVerifyOpen(true);
+                e.currentTarget.blur();
+              }}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>Verify</span>
+            </ActionButton>
             <ActionButton
               size="sm"
               onClick={(e) => {
@@ -385,6 +405,13 @@ export function TimerView() {
           </div>
         </SurfaceCard>
       </section>
+
+      <ScrambleVerifyModal
+        open={verifyOpen}
+        scramble={scramble}
+        onVerified={() => setScrambleVerified(true)}
+        onClose={() => setVerifyOpen(false)}
+      />
     </div>
   );
 }

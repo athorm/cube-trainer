@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Copy, Download, Search, Trash2 } from "lucide-react";
+import { Copy, Download, Search, ShieldCheck, Trash2 } from "lucide-react";
 import { TrendChartSvg } from "@/components/stats/TrendChartSvg";
 import { ActionButton, SurfaceCard } from "@/components/ui/primitives";
 import {
@@ -181,7 +181,15 @@ export function StatsView() {
                 {tableSolves.map((s) => (
                   <tr key={s.id} className="hover:bg-white/[0.02]">
                     <td className="py-2.5 px-4 font-mono font-medium tabular-nums text-zinc-100 whitespace-nowrap">
-                      {formatTimeMs(effectiveTimeMs(s), { penalty: s.penalty })}
+                      <span className="inline-flex items-center gap-1.5">
+                        <span>{formatTimeMs(effectiveTimeMs(s), { penalty: s.penalty })}</span>
+                        {s.verified && (
+                          <ShieldCheck
+                            className="h-3.5 w-3.5 text-emerald-400 shrink-0"
+                            aria-label="Verified scramble"
+                          />
+                        )}
+                      </span>
                     </td>
                     <td className="py-2.5 px-4 text-zinc-400 whitespace-nowrap">
                       {new Date(s.createdAt).toLocaleString()}
