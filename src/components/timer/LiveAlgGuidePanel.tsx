@@ -1,20 +1,25 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Camera, FlipHorizontal2, Loader2, RotateCcw } from "lucide-react";
+import { TwistyPlayer } from "@/components/cube/TwistyPlayer";
 import { DetectedCubeOverlaySvg } from "@/components/scanner/DetectedCubeOverlaySvg";
 import { ActionButton, StatusBadge, SurfaceCard } from "@/components/ui/primitives";
 import { useWebcam } from "@/hooks/useWebcam";
-import { isValidAlg } from "@/lib/cube/engine";
+import { invertMoves, isValidAlg } from "@/lib/cube/engine";
 import { db } from "@/lib/db";
 import { drawCoverFrame } from "@/lib/vision/canvas";
 import type { CubeColorName } from "@/lib/vision/color";
 import {
+  canAdvanceAutoStage,
+  classifyAutoStage,
   decodeObservationToPartialZ2,
   insideImage,
   matchAutoLastLayer,
+  type AutoGuideStage,
   type Point,
+  type SideFace,
 } from "@/lib/vision/onnxCube";
 import {
   findCubeInCanvas,
@@ -22,7 +27,7 @@ import {
   readCubeStickersOnnx,
   type OnnxCubeModels,
 } from "@/lib/vision/onnxRunner";
-import type { ScannedMatch } from "@/lib/vision/recognize";
+import type { PreAuf, ScannedMatch } from "@/lib/vision/recognize";
 import { StabilityTracker } from "@/lib/vision/stability";
 import { useSettingsStore } from "@/store/settings";
 import type { UserAlgPref } from "@/types/cube";
@@ -31,8 +36,38 @@ const FRAME_W = 640;
 const FRAME_H = 480;
 const EMPTY_PREFS: UserAlgPref[] = [];
 
+const FRONT_COLOR_NAME: Record<SideFace, string> = {
+  F: "Green",
+  R: "Orange",
+  B: "Blue",
+  L: "Red",
+};
+
+const FRONT_Y_SETUP: Record<SideFace, string> = {
+  F: "",
+  R: "y",
+  B: "y2",
+  L: "y'",
+};
+
+function formatTopTurnInstruction(preAuf: PreAuf, frontFace: SideFace): string {
+  const front = FRONT_COLOR_NAME[frontFace];
+  switch (preAuf) {
+    case "":
+      return `Hold Yellow on top, ${front} in front — ready`;
+    case "U":
+      return `Keep ${front} in front, turn top clockwise (U) first`;
+    case "U'":
+      return `Keep ${front} in front, turn top counter-clockwise (U') first`;
+    case "U2":
+      return `Keep ${front} in front, turn top 180° (U2) first`;
+  }
+}
+
 interface LockedAutoMatch {
   stage: "OLL" | "PLL";
+  guideStage: AutoGuideStage;
+  frontFace: SideFace;
   match: ScannedMatch;
 }
 
@@ -74,6 +109,7 @@ export function LiveAlgGuidePanel({
   const cropCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const prevCornersRef = useRef<Point[] | null>(null);
   const trackerRef = useRef(new StabilityTracker(3));
+  const currentStageRef = useRef<AutoGuideStage | null>(null);
   const wasRunningCamRef = useRef(false);
 
   const prefsList = useLiveQuery(() => db.algPrefs.toArray(), []) ?? EMPTY_PREFS;
@@ -82,13 +118,18 @@ export function LiveAlgGuidePanel({
     [prefsList]
   );
 
-  // Clear stale case automatically when a new solve starts
-  useEffect(() => {
+  const clearLock = useCallback(() => {
     trackerRef.current.reset();
+    currentStageRef.current = null;
     setLocked(null);
     setLockProgress(0);
     setStatusNote(null);
-  }, [resetKey]);
+  }, []);
+
+  // Clear stale case automatically when a new solve starts
+  useEffect(() => {
+    clearLock();
+  }, [clearLock, resetKey]);
 
   const shouldRunCamera = active && !paused;
 
@@ -142,7 +183,7 @@ export function LiveAlgGuidePanel({
     };
   }, [shouldRunCamera, webcamStatus]);
 
-  // Live auto OLL/PLL detection loop
+  // Live auto OLL -> PLL detection loop with one-way stage lock
   useEffect(() => {
     if (!shouldRunCamera || webcamStatus !== "active" || modelState !== "ready") {
       return;
@@ -199,29 +240,48 @@ export function LiveAlgGuidePanel({
                     obs.frontFace
                   );
                   if (auto.status === "matched") {
-                    const key = `${auto.stage}:${auto.match.algCase.id}:${auto.match.auf}`;
-                    const stab = trackerRef.current.pushFrame({
-                      key,
-                      valid: true,
-                      nowMs,
-                    });
-                    setLockProgress(stab.progress);
-                    if (stab.locked) {
-                      setLocked({ stage: auto.stage, match: auto.match });
-                      setStatusNote(null);
-                      trackerRef.current.markLocked(key, nowMs, 2500, true);
+                    const nextGuideStage = classifyAutoStage(
+                      auto.stage,
+                      auto.match.algCase.group
+                    );
+                    // One-way progression: never let mid-algorithm turns overwrite a locked OLL/PLL
+                    if (canAdvanceAutoStage(currentStageRef.current, nextGuideStage)) {
+                      const key = `${nextGuideStage}:${auto.match.algCase.id}:${auto.match.auf}`;
+                      const stab = trackerRef.current.pushFrame({
+                        key,
+                        valid: true,
+                        nowMs,
+                      });
+                      setLockProgress(stab.progress);
+                      if (stab.locked) {
+                        currentStageRef.current = nextGuideStage;
+                        setLocked({
+                          stage: auto.stage,
+                          guideStage: nextGuideStage,
+                          frontFace: obs.frontFace ?? "F",
+                          match: auto.match,
+                        });
+                        setStatusNote(null);
+                        trackerRef.current.reset();
+                        setLockProgress(0);
+                      }
+                    } else {
                       setLockProgress(0);
                     }
-                  } else if (auto.status === "solved") {
+                  } else if (
+                    auto.status === "solved" &&
+                    canAdvanceAutoStage(currentStageRef.current, "SOLVED")
+                  ) {
                     const stab = trackerRef.current.pushFrame({
                       key: "SOLVED",
                       valid: true,
                       nowMs,
                     });
                     if (stab.locked) {
+                      currentStageRef.current = null;
                       setLocked(null);
                       setStatusNote("Last layer solved!");
-                      trackerRef.current.markLocked("SOLVED", nowMs, 2000, true);
+                      trackerRef.current.reset();
                       setLockProgress(0);
                     }
                   } else {
@@ -268,129 +328,194 @@ export function LiveAlgGuidePanel({
       : locked.match.algCase.algs[pref?.preferredAlgIndex ?? 0] ??
         locked.match.algCase.algs[0]
     : "";
+  const setupWithFront = locked
+    ? `${FRONT_Y_SETUP[locked.frontFace]} ${invertMoves(activeAlg)}`.trim()
+    : "";
 
   return (
     <SurfaceCard
       data-testid="live-alg-guide"
-      className="w-full max-w-2xl p-3.5 flex flex-col sm:flex-row items-center gap-4 border-white/15 bg-[#111114]/95"
+      className="w-full max-w-5xl p-4 border-white/15 bg-[#111114]/95"
     >
-      {/* Compact live webcam thumbnail */}
-      <div className="relative w-40 shrink-0 aspect-[4/3] overflow-hidden rounded-lg bg-[#09090b] border border-white/[0.08]">
-        <video
-          ref={webcam.videoRef}
-          playsInline
-          muted
-          className={`h-full w-full object-cover ${
-            flipHorizontal ? "scale-x-[-1]" : ""
-          } ${webcamStatus === "active" ? "opacity-100" : "opacity-0"}`}
-        />
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
+        {/* Left: Larger live webcam feed */}
+        <div className="md:col-span-5 space-y-2">
+          <div className="relative w-full aspect-[4/3] overflow-hidden rounded-lg bg-[#09090b] border border-white/[0.08]">
+            <video
+              ref={webcam.videoRef}
+              playsInline
+              muted
+              className={`h-full w-full object-cover ${
+                flipHorizontal ? "scale-x-[-1]" : ""
+              } ${webcamStatus === "active" ? "opacity-100" : "opacity-0"}`}
+            />
 
-        {webcamStatus === "active" && (
-          <DetectedCubeOverlaySvg
-            width={FRAME_W}
-            height={FRAME_H}
-            corners={detectedCorners}
-            cellColors={detectedColors}
-            locked={Boolean(locked)}
-            lockProgress={lockProgress}
-            lockRequired={trackerRef.current.requiredFrames}
-          />
-        )}
+            {webcamStatus === "active" && (
+              <DetectedCubeOverlaySvg
+                width={FRAME_W}
+                height={FRAME_H}
+                corners={detectedCorners}
+                cellColors={detectedColors}
+                locked={Boolean(locked)}
+                lockProgress={lockProgress}
+                lockRequired={trackerRef.current.requiredFrames}
+              />
+            )}
 
-        {webcamStatus === "active" && modelState === "loading" && (
-          <div className="absolute inset-0 flex items-center justify-center bg-black/60">
-            <Loader2 className="h-4 w-4 animate-spin text-zinc-300" />
-          </div>
-        )}
+            {webcamStatus === "active" && modelState === "loading" && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/60 text-xs text-zinc-200">
+                <Loader2 className="h-5 w-5 animate-spin text-zinc-300" />
+                <span>Loading AI models...</span>
+              </div>
+            )}
 
-        {webcamStatus !== "active" && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 p-2 text-center bg-[#09090b]/85">
-            <Camera className="h-4 w-4 text-zinc-500" />
-            <span className="text-[10px] text-zinc-400">
-              {paused
-                ? "Paused"
-                : webcamStatus === "starting"
-                  ? "Starting..."
-                  : "Camera off"}
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* High-contrast OLL / PLL alg readout */}
-      <div className="flex-1 min-w-0 w-full space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <StatusBadge tone="emerald">Auto OLL / PLL</StatusBadge>
-            {locked && (
-              <>
-                <StatusBadge>{locked.stage}</StatusBadge>
-                {hasCustomAlg ? (
-                  <StatusBadge tone="amber">Custom</StatusBadge>
-                ) : (
-                  <StatusBadge tone={locked.match.preAuf ? "amber" : "emerald"}>
-                    {locked.match.preAufLabel}
-                  </StatusBadge>
-                )}
-              </>
+            {webcamStatus !== "active" && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 p-4 text-center bg-[#09090b]/85">
+                <Camera className="h-6 w-6 text-zinc-500" />
+                <span className="text-xs text-zinc-400">
+                  {paused
+                    ? "Paused while Verify is open"
+                    : webcamStatus === "starting"
+                      ? "Starting camera..."
+                      : "Camera inactive"}
+                </span>
+              </div>
             )}
           </div>
 
-          <div className="flex items-center gap-1">
-            <ActionButton
-              size="sm"
-              variant={flipHorizontal ? "primary" : "ghost"}
-              aria-label="Flip live guide camera"
-              onClick={(e) => {
-                setFlipHorizontal((v) => !v);
-                e.currentTarget.blur();
-              }}
-            >
-              <FlipHorizontal2 className="h-3.5 w-3.5" />
-            </ActionButton>
-            {locked && (
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <ActionButton
+                size="sm"
+                variant={flipHorizontal ? "primary" : "ghost"}
+                aria-label="Flip live guide camera"
+                onClick={(e) => {
+                  setFlipHorizontal((v) => !v);
+                  e.currentTarget.blur();
+                }}
+              >
+                <FlipHorizontal2 className="h-3.5 w-3.5" />
+                <span>Flip</span>
+              </ActionButton>
               <ActionButton
                 size="sm"
                 variant="ghost"
-                aria-label="Clear detected algorithm"
+                aria-label="Rescan current stage"
                 onClick={(e) => {
-                  trackerRef.current.reset();
-                  setLocked(null);
-                  setStatusNote(null);
+                  clearLock();
                   e.currentTarget.blur();
                 }}
               >
                 <RotateCcw className="h-3.5 w-3.5" />
+                <span>Rescan</span>
               </ActionButton>
+            </div>
+
+            {webcam.devices.length > 1 && (
+              <select
+                aria-label="Select live guide webcam"
+                value={webcam.activeDeviceId}
+                onChange={(e) => void webcam.switchDevice(e.target.value)}
+                className="h-7 max-w-[160px] rounded-lg bg-zinc-900 border border-white/10 px-2 text-[11px] text-zinc-200 focus:outline-none focus:border-white/25"
+              >
+                {webcam.devices.map((d, idx) => (
+                  <option key={d.deviceId} value={d.deviceId}>
+                    {d.label || `Camera ${idx + 1}`}
+                  </option>
+                ))}
+              </select>
             )}
           </div>
         </div>
 
-        {webcam.error || modelError ? (
-          <p role="alert" className="text-xs text-red-400">
-            {webcam.error ?? modelError}
-          </p>
-        ) : locked ? (
-          <div className="space-y-1">
-            <div
-              data-testid="live-guide-case"
-              className="text-sm font-semibold text-zinc-200"
-            >
-              {locked.match.algCase.name}
-            </div>
-            <p
-              data-testid="live-guide-alg"
-              className="font-mono text-lg md:text-xl font-medium text-white tracking-wide break-words"
-            >
-              {activeAlg}
-            </p>
+        {/* Center: High-contrast OLL / PLL alg & holding direction */}
+        <div className="md:col-span-4 space-y-3 min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <StatusBadge tone="emerald">Auto OLL → PLL</StatusBadge>
+            {locked && <StatusBadge>{locked.stage}</StatusBadge>}
+            {locked && hasCustomAlg && <StatusBadge tone="amber">Custom</StatusBadge>}
           </div>
-        ) : (
-          <p className="text-xs text-zinc-400">
-            {statusNote ??
-              "Flash Yellow top + 2 sides toward the camera mid-solve — detects OLL or PLL automatically."}
-          </p>
-        )}
+
+          {webcam.error || modelError ? (
+            <p role="alert" className="text-xs text-red-400">
+              {webcam.error ?? modelError}
+            </p>
+          ) : locked ? (
+            <div className="space-y-2.5">
+              <div
+                data-testid="live-guide-case"
+                className="text-lg font-semibold text-zinc-100"
+              >
+                {locked.match.algCase.name}
+              </div>
+
+              {!hasCustomAlg && (
+                <div
+                  className={`rounded-lg px-3 py-2 text-xs font-medium border ${
+                    locked.match.preAuf
+                      ? "bg-amber-500/10 text-amber-200 border-amber-500/25"
+                      : "bg-emerald-500/10 text-emerald-200 border-emerald-500/25"
+                  }`}
+                >
+                  {formatTopTurnInstruction(locked.match.preAuf, locked.frontFace)}
+                </div>
+              )}
+
+              <div className="surface-inset rounded-lg px-3.5 py-3">
+                <p
+                  data-testid="live-guide-alg"
+                  className="font-mono text-lg md:text-xl font-medium text-white tracking-wide break-words"
+                >
+                  {activeAlg}
+                </p>
+              </div>
+
+              <p className="text-[11px] text-zinc-500">
+                {locked.guideStage === "PLL"
+                  ? "Locked on PLL while you execute. Finish the cube or click Rescan."
+                  : locked.guideStage === "EOLL"
+                    ? "Locked while you orient edges — advances automatically once Yellow cross is done."
+                    : "Locked on OLL while you execute — advances automatically to PLL once top is all Yellow."}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-1.5 py-4">
+              <p className="text-sm font-medium text-zinc-200">
+                {statusNote ?? "Ready for last layer"}
+              </p>
+              <p className="text-xs text-zinc-400">
+                Finish F2L, then show Yellow on top + 2 side faces. Locks your OLL alg
+                steady while you turn, then automatically advances to PLL once the top is
+                all Yellow.
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* Right: 3D cube showing exact face orientation for the alg */}
+        <div className="md:col-span-3 flex flex-col items-center gap-1.5">
+          <div className="w-full h-[210px] surface-inset rounded-xl p-1.5 flex items-center justify-center">
+            {locked ? (
+              <TwistyPlayer
+                alg={activeAlg}
+                setupAlg={setupWithFront}
+                visualization="3D"
+                controlPanel="bottom-row"
+                cfopYellowTop
+                className="w-full h-full"
+              />
+            ) : (
+              <span className="text-[11px] text-zinc-500 text-center px-3">
+                3D cube preview appears when OLL or PLL locks
+              </span>
+            )}
+          </div>
+          {locked && (
+            <span className="text-[11px] text-zinc-400 text-center">
+              Match this orientation ({FRONT_COLOR_NAME[locked.frontFace]} in front)
+            </span>
+          )}
+        </div>
       </div>
     </SurfaceCard>
   );

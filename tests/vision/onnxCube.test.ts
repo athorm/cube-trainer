@@ -10,7 +10,9 @@ import {
 } from "@/lib/cube/engine";
 import { CubeAccumulator } from "@/lib/vision/accumulator";
 import {
+  canAdvanceAutoStage,
   CELLS,
+  classifyAutoStage,
   decodeObservationToPartialZ2,
   matchAutoLastLayer,
   matchPartialCube,
@@ -371,5 +373,34 @@ describe("ONNX 24-orientation decoder and partial-cube OLL/PLL matcher", () => {
     expect(matchAutoLastLayer(solvedObs.partial, "full", solvedObs.frontFace).status).toBe(
       "solved"
     );
+  });
+
+  it("enforces one-way stage progression (EOLL -> OLL -> PLL -> SOLVED) so mid-alg turns never overwrite a locked alg", () => {
+    expect(classifyAutoStage("OLL", "2-Look EOLL")).toBe("EOLL");
+    expect(classifyAutoStage("OLL", "OCLL")).toBe("OLL");
+    expect(classifyAutoStage("PLL", "Adjacent Corner Swap")).toBe("PLL");
+
+    // Unlocked accepts EOLL/OLL/PLL, ignores SOLVED
+    expect(canAdvanceAutoStage(null, "EOLL")).toBe(true);
+    expect(canAdvanceAutoStage(null, "OLL")).toBe(true);
+    expect(canAdvanceAutoStage(null, "PLL")).toBe(true);
+    expect(canAdvanceAutoStage(null, "SOLVED")).toBe(false);
+
+    // Locked on EOLL: blocks random EOLL swaps, allows advancing to OLL/PLL/SOLVED
+    expect(canAdvanceAutoStage("EOLL", "EOLL")).toBe(false);
+    expect(canAdvanceAutoStage("EOLL", "OLL")).toBe(true);
+    expect(canAdvanceAutoStage("EOLL", "PLL")).toBe(true);
+
+    // Locked on OLL: blocks random OLL/EOLL mid-alg shapes, allows advancing to PLL/SOLVED
+    expect(canAdvanceAutoStage("OLL", "EOLL")).toBe(false);
+    expect(canAdvanceAutoStage("OLL", "OLL")).toBe(false);
+    expect(canAdvanceAutoStage("OLL", "PLL")).toBe(true);
+    expect(canAdvanceAutoStage("OLL", "SOLVED")).toBe(true);
+
+    // Locked on PLL: blocks ALL OLL/PLL mid-alg shapes, only unlocks on SOLVED
+    expect(canAdvanceAutoStage("PLL", "EOLL")).toBe(false);
+    expect(canAdvanceAutoStage("PLL", "OLL")).toBe(false);
+    expect(canAdvanceAutoStage("PLL", "PLL")).toBe(false);
+    expect(canAdvanceAutoStage("PLL", "SOLVED")).toBe(true);
   });
 });

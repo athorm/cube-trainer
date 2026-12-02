@@ -36,10 +36,13 @@ import { CubeAccumulator } from "@/lib/vision/accumulator";
 import { drawCoverFrame } from "@/lib/vision/canvas";
 import type { CubeColorName } from "@/lib/vision/color";
 import {
+  canAdvanceAutoStage,
+  classifyAutoStage,
   decodeObservationToPartialZ2,
   insideImage,
   matchAutoLastLayer,
   matchPartialCube,
+  type AutoGuideStage,
   type PartialCubeZ2,
   type Point,
   type SideFace,
@@ -176,6 +179,7 @@ export function ScannerView() {
   const cropCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const prevCornersRef = useRef<Point[] | null>(null);
   const trackerRef = useRef(new StabilityTracker(3));
+  const autoStageRef = useRef<AutoGuideStage | null>(null);
   const f2lAccRef = useRef<CubeAccumulator>(new CubeAccumulator({ minFaceletFrames: 2 }));
   const f2lLockedSlotRef = useRef<SideFace | null>(null);
   const f2lLockedRef = useRef(false);
@@ -209,6 +213,7 @@ export function ScannerView() {
 
   const resetScan = useCallback(() => {
     trackerRef.current.reset();
+    autoStageRef.current = null;
     f2lAccRef.current.reset();
     f2lLockedSlotRef.current = null;
     f2lLockedRef.current = false;
@@ -383,50 +388,74 @@ export function ScannerView() {
                         obs.frontFace
                       );
                       if (auto.status === "matched") {
-                        const key = `${auto.stage}:${auto.match.algCase.id}:${auto.match.auf}`;
+                        const nextGuideStage = classifyAutoStage(
+                          auto.stage,
+                          auto.match.algCase.group
+                        );
+                        if (canAdvanceAutoStage(autoStageRef.current, nextGuideStage)) {
+                          const key = `${nextGuideStage}:${auto.match.algCase.id}:${auto.match.auf}`;
+                          const stab = trackerRef.current.pushFrame({
+                            key,
+                            valid: true,
+                            nowMs,
+                          });
+                          setLockProgress(stab.progress);
+                          if (stab.locked) {
+                            autoStageRef.current = nextGuideStage;
+                            setAutoStage(auto.stage);
+                            if (auto.stage === "PLL") {
+                              const nextPll = partialToPllStickers(
+                                obs.partial,
+                                obs.frontFace
+                              );
+                              if (nextPll) setPllStickers(nextPll);
+                            } else {
+                              setOllStickers(ollStickersFromMatch(auto.match));
+                            }
+                            setAiMatch(auto.match);
+                            setManualOverride(false);
+                            setStatusNote(
+                              `Detected ${auto.stage}: ${auto.match.algCase.name}`
+                            );
+                            trackerRef.current.reset();
+                            setLockProgress(0);
+                          }
+                        } else {
+                          setLockProgress(0);
+                        }
+                      } else if (
+                        auto.status === "solved" &&
+                        canAdvanceAutoStage(autoStageRef.current, "SOLVED")
+                      ) {
                         const stab = trackerRef.current.pushFrame({
-                          key,
+                          key: "SOLVED",
                           valid: true,
                           nowMs,
                         });
-                        setLockProgress(stab.progress);
                         if (stab.locked) {
-                          setAutoStage(auto.stage);
-                          if (auto.stage === "PLL") {
-                            const nextPll = partialToPllStickers(
-                              obs.partial,
-                              obs.frontFace
-                            );
-                            if (nextPll) setPllStickers(nextPll);
-                          } else {
-                            setOllStickers(ollStickersFromMatch(auto.match));
-                          }
-                          setAiMatch(auto.match);
-                          setManualOverride(false);
-                          setStatusNote(
-                            `Detected ${auto.stage}: ${auto.match.algCase.name}`
-                          );
-                          trackerRef.current.markLocked(key, nowMs, 2500, true);
+                          autoStageRef.current = null;
+                          setStatusNote("Last layer looks solved!");
+                          trackerRef.current.reset();
                           setLockProgress(0);
                         }
-                      } else if (auto.status === "solved") {
-                        trackerRef.current.pushFrame({ key: "", valid: false, nowMs });
-                        setStatusNote("Last layer looks solved!");
-                        setLockProgress(0);
                       } else {
                         trackerRef.current.pushFrame({ key: "", valid: false, nowMs });
-                        setStatusNote(
-                          obs.frontFace
-                            ? "Hold steady with Yellow on top — auto-detecting OLL / PLL..."
-                            : "Show the Yellow top face and two adjacent side faces."
-                        );
+                        if (!autoStageRef.current) {
+                          setStatusNote(
+                            obs.frontFace
+                              ? "Hold steady with Yellow on top — auto-detecting OLL / PLL..."
+                              : "Show the Yellow top face and two adjacent side faces."
+                          );
+                        }
                         setLockProgress(0);
                       }
                     } else {
                       trackerRef.current.pushFrame({ key: "", valid: false, nowMs });
-                      setStatusNote(
-                        "Show the Yellow top face and two side faces (auto-detects OLL or PLL)."
-                      );
+                      if (!autoStageRef.current) {
+                        setStatusNote(
+                          "Show the Yellow top face and two side faces (auto-detects OLL or PLL)."
+                        );
+                      }
                       setLockProgress(0);
                     }
                   } else if (mode === "PLL") {

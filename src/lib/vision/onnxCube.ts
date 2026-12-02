@@ -570,3 +570,29 @@ export function matchAutoLastLayer(
   }
   return { status: "none" };
 }
+
+export type AutoGuideStage = "EOLL" | "OLL" | "PLL";
+
+export function classifyAutoStage(
+  stage: "OLL" | "PLL",
+  group: string
+): AutoGuideStage {
+  if (stage === "PLL") return "PLL";
+  return group === "2-Look EOLL" ? "EOLL" : "OLL";
+}
+
+/**
+ * One-way progression gate for hands-free live solving:
+ * Holds a locked OLL/PLL steady while the user turns the cube mid-algorithm, only advancing
+ * forward along EOLL -> OLL -> PLL -> SOLVED (until manual Rescan or a new solve).
+ */
+export function canAdvanceAutoStage(
+  current: AutoGuideStage | null,
+  next: AutoGuideStage | "SOLVED"
+): boolean {
+  if (current === null) return next !== "SOLVED";
+  if (next === "SOLVED") return true;
+  if (current === "EOLL") return next === "OLL" || next === "PLL";
+  if (current === "OLL") return next === "PLL";
+  return false;
+}
