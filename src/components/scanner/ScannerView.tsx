@@ -11,12 +11,6 @@ import {
 } from "lucide-react";
 import { TwistyPlayer } from "@/components/cube/TwistyPlayer";
 import { DetectedCubeOverlaySvg } from "@/components/scanner/DetectedCubeOverlaySvg";
-import { F2lPieceEditor } from "@/components/scanner/F2lPieceEditor";
-import {
-  StickerEditor,
-  type OllStickers,
-  type PllStickers,
-} from "@/components/scanner/StickerEditor";
 import {
   ActionButton,
   SegmentedControl,
@@ -24,13 +18,7 @@ import {
   SurfaceCard,
 } from "@/components/ui/primitives";
 import { useWebcam } from "@/hooks/useWebcam";
-import {
-  applyMoves,
-  getStateFromMoves,
-  invertMoves,
-  isValidAlg,
-} from "@/lib/cube/engine";
-import type { F2lCornerPose, F2lEdgePose } from "@/lib/cube/fingerprints";
+import { invertMoves, isValidAlg } from "@/lib/cube/engine";
 import { db, upsertAlgPref } from "@/lib/db";
 import { CubeAccumulator } from "@/lib/vision/accumulator";
 import { drawCoverFrame } from "@/lib/vision/canvas";
@@ -54,11 +42,8 @@ import {
   type OnnxCubeModels,
 } from "@/lib/vision/onnxRunner";
 import {
-  recognizeF2LPose,
-  recognizeScannedEOLL,
   recognizeScannedF2L,
-  recognizeScannedOLL,
-  recognizeScannedPLL,
+  type PreAuf,
   type ScannedMatch,
   type ScannerMode,
 } from "@/lib/vision/recognize";
@@ -69,27 +54,6 @@ import type { LearnedStatus, UserAlgPref } from "@/types/cube";
 const FRAME_W = 640;
 const FRAME_H = 480;
 const EMPTY_PREFS: UserAlgPref[] = [];
-const EMPTY_LOW_CONF = new Set<string>();
-
-const INITIAL_PLL: PllStickers = {
-  frontTop3: ["green", "green", "green"],
-  rightTop3: ["orange", "orange", "orange"],
-};
-
-const INITIAL_OLL: OllStickers = {
-  u9: [
-    "green", "yellow", "green",
-    "yellow", "yellow", "yellow",
-    "green", "yellow", "green",
-  ],
-  frontTop3: ["green", "green", "green"],
-  rightTop3: ["green", "green", "green"],
-  backTop3: ["green", "green", "green"],
-  leftTop3: ["green", "green", "green"],
-};
-
-const INITIAL_F2L_CORNER: F2lCornerPose = { slot: "DFR", ori: 0 };
-const INITIAL_F2L_EDGE: F2lEdgePose = { slot: "FR", ori: 0 };
 
 const SLOT_COLOR_LABEL: Record<SideFace, string> = {
   F: "Green / Orange",
@@ -98,10 +62,38 @@ const SLOT_COLOR_LABEL: Record<SideFace, string> = {
   L: "Red / Green",
 };
 
-function partialToPllStickers(
+const FRONT_COLOR_NAME: Record<SideFace, string> = {
+  F: "Green",
+  R: "Orange",
+  B: "Blue",
+  L: "Red",
+};
+
+const FRONT_Y_SETUP: Record<SideFace, string> = {
+  F: "",
+  R: "y",
+  B: "y2",
+  L: "y'",
+};
+
+function formatTopTurnInstruction(preAuf: PreAuf, frontFace: SideFace): string {
+  const front = FRONT_COLOR_NAME[frontFace];
+  switch (preAuf) {
+    case "":
+      return `Hold Yellow on top, ${front} in front — ready`;
+    case "U":
+      return `Keep ${front} in front, turn top clockwise (U) first`;
+    case "U'":
+      return `Keep ${front} in front, turn top counter-clockwise (U') first`;
+    case "U2":
+      return `Keep ${front} in front, turn top 180° (U2) first`;
+  }
+}
+
+function isPllRowsSolved(
   partial: PartialCubeZ2,
   frontFace: SideFace | null
-): PllStickers | null {
+): boolean {
   const pair: [SideFace, SideFace] =
     frontFace === "R"
       ? ["R", "B"]
@@ -118,30 +110,13 @@ function partialToPllStickers(
   };
   const f = idxMap[pair[0]].map((i) => partial[i]);
   const r = idxMap[pair[1]].map((i) => partial[i]);
-  if (f.some((c) => !c) || r.some((c) => !c)) return null;
-  return {
-    frontTop3: f as [CubeColorName, CubeColorName, CubeColorName],
-    rightTop3: r as [CubeColorName, CubeColorName, CubeColorName],
-  };
+  if (f.some((c) => !c) || r.some((c) => !c)) return false;
+  return f.every((c) => c === f[0]) && r.every((c) => c === r[0]);
 }
 
-const AUF_MOVES = ["", "U", "U2", "U'"] as const;
-
-function ollStickersFromMatch(match: ScannedMatch): OllStickers {
-  const base = getStateFromMoves(invertMoves(match.algCase.algs[0]));
-  const state = AUF_MOVES[match.auf]
-    ? applyMoves(base, AUF_MOVES[match.auf])
-    : base;
-  const uColor = state[4];
-  const colorOf = (idx: number): CubeColorName =>
-    state[idx] === uColor ? "yellow" : "green";
-  return {
-    u9: Array.from({ length: 9 }, (_, i) => colorOf(i)),
-    frontTop3: [colorOf(18), colorOf(19), colorOf(20)],
-    rightTop3: [colorOf(9), colorOf(10), colorOf(11)],
-    backTop3: [colorOf(45), colorOf(46), colorOf(47)],
-    leftTop3: [colorOf(36), colorOf(37), colorOf(38)],
-  };
+interface LockedScan {
+  match: ScannedMatch;
+  frontFace: SideFace;
 }
 
 export function ScannerView() {
@@ -149,7 +124,6 @@ export function ScannerView() {
   const webcam = useWebcam();
 
   const [mode, setMode] = useState<ScannerMode>("AUTO");
-  const [autoStage, setAutoStage] = useState<"PLL" | "OLL">("PLL");
   const [flipHorizontal, setFlipHorizontal] = useState(false);
 
   const [modelState, setModelState] = useState<
@@ -165,13 +139,7 @@ export function ScannerView() {
     (CubeColorName | null)[] | null
   >(null);
   const [lockProgress, setLockProgress] = useState(0);
-  const [aiMatch, setAiMatch] = useState<ScannedMatch | null>(null);
-  const [manualOverride, setManualOverride] = useState(false);
-
-  const [pllStickers, setPllStickers] = useState<PllStickers>(INITIAL_PLL);
-  const [ollStickers, setOllStickers] = useState<OllStickers>(INITIAL_OLL);
-  const [f2lCorner, setF2lCorner] = useState<F2lCornerPose>(INITIAL_F2L_CORNER);
-  const [f2lEdge, setF2lEdge] = useState<F2lEdgePose>(INITIAL_F2L_EDGE);
+  const [lockedScan, setLockedScan] = useState<LockedScan | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
 
   const modelsRef = useRef<OnnxCubeModels | null>(null);
@@ -180,7 +148,9 @@ export function ScannerView() {
   const prevCornersRef = useRef<Point[] | null>(null);
   const trackerRef = useRef(new StabilityTracker(3));
   const autoStageRef = useRef<AutoGuideStage | null>(null);
-  const f2lAccRef = useRef<CubeAccumulator>(new CubeAccumulator({ minFaceletFrames: 2 }));
+  const f2lAccRef = useRef<CubeAccumulator>(
+    new CubeAccumulator({ minFaceletFrames: 2 })
+  );
   const f2lLockedSlotRef = useRef<SideFace | null>(null);
   const f2lLockedRef = useRef(false);
 
@@ -218,8 +188,7 @@ export function ScannerView() {
     f2lLockedSlotRef.current = null;
     f2lLockedRef.current = false;
     prevCornersRef.current = null;
-    setAiMatch(null);
-    setManualOverride(false);
+    setLockedScan(null);
     setLockProgress(0);
     setStatusNote(null);
   }, []);
@@ -285,7 +254,6 @@ export function ScannerView() {
 
               if (mode === "F2L") {
                 if (f2lLockedRef.current) {
-                  // Frozen after lock until user clicks "Scan next" so alg execution does not poison back-layer stickers
                   const previewObs = decodeObservationToPartialZ2(probs, inside);
                   setDetectedColors(previewObs ? previewObs.cellColors : null);
                 } else {
@@ -320,18 +288,16 @@ export function ScannerView() {
                           setLockProgress(stab.progress);
                           if (stab.locked) {
                             f2lLockedRef.current = true;
-                            setF2lCorner(f2lRes.corner);
-                            setF2lEdge(f2lRes.edge);
-                            setAiMatch(f2lRes.match);
-                            setManualOverride(false);
+                            setLockedScan({
+                              match: f2lRes.match,
+                              frontFace: targetSlot,
+                            });
                             setStatusNote(
                               `Detected ${f2lRes.match.algCase.name} (${SLOT_COLOR_LABEL[targetSlot]} slot) — click Scan next after executing.`
                             );
                             setLockProgress(0);
                           } else {
-                            setStatusNote(
-                              `Reading ${f2lRes.match.algCase.name}...`
-                            );
+                            setStatusNote(`Reading ${f2lRes.match.algCase.name}...`);
                           }
                         } else if (f2lRes.status === "need_back_glimpse") {
                           trackerRef.current.pushFrame({ key: "", valid: false, nowMs });
@@ -402,18 +368,10 @@ export function ScannerView() {
                           setLockProgress(stab.progress);
                           if (stab.locked) {
                             autoStageRef.current = nextGuideStage;
-                            setAutoStage(auto.stage);
-                            if (auto.stage === "PLL") {
-                              const nextPll = partialToPllStickers(
-                                obs.partial,
-                                obs.frontFace
-                              );
-                              if (nextPll) setPllStickers(nextPll);
-                            } else {
-                              setOllStickers(ollStickersFromMatch(auto.match));
-                            }
-                            setAiMatch(auto.match);
-                            setManualOverride(false);
+                            setLockedScan({
+                              match: auto.match,
+                              frontFace: obs.frontFace ?? "F",
+                            });
                             setStatusNote(
                               `Detected ${auto.stage}: ${auto.match.algCase.name}`
                             );
@@ -434,6 +392,7 @@ export function ScannerView() {
                         });
                         if (stab.locked) {
                           autoStageRef.current = null;
+                          setLockedScan(null);
                           setStatusNote("Last layer looks solved!");
                           trackerRef.current.reset();
                           setLockProgress(0);
@@ -475,28 +434,12 @@ export function ScannerView() {
                       setLockProgress(stab.progress);
 
                       if (stab.locked && match) {
-                        const nextPll = partialToPllStickers(
-                          obs.partial,
-                          obs.frontFace
-                        );
-                        if (nextPll) setPllStickers(nextPll);
-                        setAiMatch(match);
-                        setManualOverride(false);
+                        setLockedScan({ match, frontFace: obs.frontFace });
                         setStatusNote(`Detected ${match.algCase.name}`);
                         trackerRef.current.markLocked(key, nowMs, 2500, true);
                         setLockProgress(0);
-                      } else if (!match) {
-                        const nextPll = partialToPllStickers(
-                          obs.partial,
-                          obs.frontFace
-                        );
-                        const solved =
-                          nextPll &&
-                          nextPll.frontTop3.every((c) => c === nextPll.frontTop3[0]) &&
-                          nextPll.rightTop3.every((c) => c === nextPll.rightTop3[0]);
-                        if (solved) {
-                          setStatusNote("Last layer looks solved — no PLL needed.");
-                        }
+                      } else if (!match && isPllRowsSolved(obs.partial, obs.frontFace)) {
+                        setStatusNote("Last layer looks solved — no PLL needed.");
                       }
                     } else {
                       setStatusNote("Show the Yellow top face and two side faces.");
@@ -511,7 +454,7 @@ export function ScannerView() {
                       );
                       if (allYellowTop) {
                         setStatusNote(
-                          "Top face is already Yellow — switch to PLL to scan the last layer."
+                          "Top face is already Yellow — switch to Auto or PLL."
                         );
                         setLockProgress(0);
                       } else {
@@ -530,9 +473,10 @@ export function ScannerView() {
                         setLockProgress(stab.progress);
 
                         if (stab.locked && match) {
-                          setOllStickers(ollStickersFromMatch(match));
-                          setAiMatch(match);
-                          setManualOverride(false);
+                          setLockedScan({
+                            match,
+                            frontFace: obs.frontFace ?? "F",
+                          });
                           setStatusNote(`Detected ${match.algCase.name}`);
                           trackerRef.current.markLocked(key, nowMs, 2500, true);
                           setLockProgress(0);
@@ -579,27 +523,8 @@ export function ScannerView() {
     };
   }, [flipHorizontal, lookMode, mode, modelState, webcam.status, webcam.videoRef]);
 
-  // Manual tap-to-fix match (used when camera is off or user adjusts stickers/pieces)
-  const effectiveStickerMode: "PLL" | "OLL" =
-    mode === "AUTO" ? autoStage : mode === "OLL" ? "OLL" : "PLL";
-
-  const manualMatch: ScannedMatch | null = useMemo(() => {
-    if (mode === "F2L") {
-      return recognizeF2LPose(f2lCorner, f2lEdge);
-    }
-    if (effectiveStickerMode === "PLL") {
-      return recognizeScannedPLL(pllStickers.frontTop3, pllStickers.rightTop3);
-    }
-    const full = recognizeScannedOLL({ ...ollStickers, fromShot2Hold: false });
-    if (full) return full;
-    if (lookMode === "2look") {
-      return recognizeScannedEOLL(ollStickers.u9);
-    }
-    return null;
-  }, [effectiveStickerMode, f2lCorner, f2lEdge, lookMode, mode, ollStickers, pllStickers]);
-
-  const matched = manualOverride ? manualMatch : aiMatch ?? manualMatch;
-
+  const matched = lockedScan?.match ?? null;
+  const matchedFrontFace = lockedScan?.frontFace ?? "F";
   const matchedPref = matched ? prefById.get(matched.algCase.id) : undefined;
   const hasCustomAlg = Boolean(
     matchedPref?.customAlg && isValidAlg(matchedPref.customAlg)
@@ -609,6 +534,9 @@ export function ScannerView() {
       ? matchedPref!.customAlg!
       : matched.algCase.algs[matchedPref?.preferredAlgIndex ?? 0] ??
         matched.algCase.algs[0]
+    : "";
+  const setupWithFront = matched
+    ? `${FRONT_Y_SETUP[matchedFrontFace]} ${invertMoves(activeAlg)}`.trim()
     : "";
   const learned: LearnedStatus = matchedPref?.learned ?? "new";
 
@@ -684,7 +612,7 @@ export function ScannerView() {
                 height={FRAME_H}
                 corners={detectedCorners}
                 cellColors={detectedColors}
-                locked={Boolean(aiMatch)}
+                locked={Boolean(matched)}
                 lockProgress={lockProgress}
                 lockRequired={trackerRef.current.requiredFrames}
               />
@@ -706,9 +634,8 @@ export function ScannerView() {
                   </p>
                 ) : (
                   <p className="max-w-sm text-xs text-zinc-400">
-                    Hold your stickered or stickerless cube anywhere in view —
-                    no guide box needed. Or tap stickers on the right without a
-                    camera.
+                    Hold your stickered or stickerless cube anywhere in view with
+                    Yellow on top and two side faces visible — no guide box needed.
                   </p>
                 )}
                 <ActionButton
@@ -781,80 +708,50 @@ export function ScannerView() {
           )}
         </SurfaceCard>
 
-        {/* Right: Tap-to-fix stickers + Match Result */}
-        <div className="lg:col-span-5 space-y-4">
-          <SurfaceCard className="p-4">
-            {mode === "F2L" ? (
-              <F2lPieceEditor
-                corner={f2lCorner}
-                edge={f2lEdge}
-                onChangeCorner={(next) => {
-                  setF2lCorner(next);
-                  setManualOverride(true);
-                }}
-                onChangeEdge={(next) => {
-                  setF2lEdge(next);
-                  setManualOverride(true);
-                }}
-              />
-            ) : (
-              <StickerEditor
-                mode={effectiveStickerMode}
-                pllStickers={pllStickers}
-                ollStickers={ollStickers}
-                lowConfidenceKeys={EMPTY_LOW_CONF}
-                onChangePll={(next) => {
-                  setPllStickers(next);
-                  setManualOverride(true);
-                }}
-                onChangeOll={(next) => {
-                  setOllStickers(next);
-                  setManualOverride(true);
-                }}
-              />
-            )}
-          </SurfaceCard>
-
+        {/* Right: Matched Case, Holding Direction, Algorithm & 3D Cube */}
+        <div className="lg:col-span-5">
           <SurfaceCard className="p-5 space-y-4">
             {matched ? (
               <>
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <h2
-                      data-testid="scanner-case-name"
-                      className="text-lg font-semibold text-zinc-100"
-                    >
-                      {matched.algCase.name}
-                    </h2>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                      <StatusBadge>{matched.algCase.set}</StatusBadge>
-                      <StatusBadge>{matched.algCase.group}</StatusBadge>
-                      {hasCustomAlg ? (
-                        <StatusBadge tone="amber">Custom alg</StatusBadge>
-                      ) : (
-                        <StatusBadge
-                          tone={matched.preAuf ? "amber" : "emerald"}
-                        >
-                          {matched.preAufLabel}
-                        </StatusBadge>
-                      )}
-                    </div>
+                <div className="space-y-1.5">
+                  <h2
+                    data-testid="scanner-case-name"
+                    className="text-lg font-semibold text-zinc-100"
+                  >
+                    {matched.algCase.name}
+                  </h2>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <StatusBadge>{matched.algCase.set}</StatusBadge>
+                    <StatusBadge>{matched.algCase.group}</StatusBadge>
+                    {hasCustomAlg && <StatusBadge tone="amber">Custom alg</StatusBadge>}
                   </div>
                 </div>
 
-                <div className="surface-inset rounded-lg px-3.5 py-2.5">
+                {!hasCustomAlg && (
+                  <div
+                    className={`rounded-lg px-3 py-2 text-xs font-medium border ${
+                      matched.preAuf
+                        ? "bg-amber-500/10 text-amber-200 border-amber-500/25"
+                        : "bg-emerald-500/10 text-emerald-200 border-emerald-500/25"
+                    }`}
+                  >
+                    {formatTopTurnInstruction(matched.preAuf, matchedFrontFace)}
+                  </div>
+                )}
+
+                <div className="surface-inset rounded-lg px-3.5 py-3">
                   <p
                     data-testid="scanner-alg"
-                    className="font-mono text-sm text-zinc-100 break-words"
+                    className="font-mono text-base text-white break-words"
                   >
                     {activeAlg}
                   </p>
                 </div>
 
-                <div className="h-[220px] surface-inset rounded-xl p-2">
+                <div className="h-[260px] surface-inset rounded-xl p-2">
                   <TwistyPlayer
                     alg={activeAlg}
-                    setupAlg={invertMoves(activeAlg)}
+                    setupAlg={setupWithFront}
                     visualization="3D"
                     controlPanel="bottom-row"
                     cfopYellowTop
@@ -877,11 +774,13 @@ export function ScannerView() {
                 </div>
               </>
             ) : (
-              <div className="py-8 text-center space-y-1.5">
-                <p className="text-sm font-medium text-zinc-300">No case matched</p>
-                <p className="text-xs text-zinc-500">
-                  Show your cube anywhere in the webcam frame or tap stickers
-                  above.
+              <div className="py-16 text-center space-y-2">
+                <p className="text-sm font-medium text-zinc-200">
+                  Ready to scan
+                </p>
+                <p className="text-xs text-zinc-400 max-w-xs mx-auto">
+                  Start the camera and show Yellow on top + any 2 side faces. Your
+                  case, holding direction, algorithm, and 3D cube will appear here.
                 </p>
               </div>
             )}
