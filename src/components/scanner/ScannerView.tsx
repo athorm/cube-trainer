@@ -22,6 +22,11 @@ import {
   type PllStickers,
 } from "@/components/scanner/StickerEditor";
 import {
+  buildShot1U9,
+  computeScannerMatch,
+  nextOllFromShot2OnManualEdit,
+} from "@/components/scanner/scannerHelpers";
+import {
   ActionButton,
   SegmentedControl,
   StatusBadge,
@@ -265,10 +270,10 @@ export function ScannerView() {
 
       // OLL mode
       if (ollStep === 1) {
-        const u9 = Array.from({ length: 9 }, (_, i) => sampled[`U${i}`].color);
+        const u9 = buildShot1U9(sampled);
         const lowKeys = new Set<string>();
         for (let i = 0; i < 9; i++) {
-          if (sampled[`U${i}`].confidence < LOW_CONFIDENCE_THRESHOLD) {
+          if (i !== 4 && sampled[`U${i}`].confidence < LOW_CONFIDENCE_THRESHOLD) {
             lowKeys.add(`U${i}`);
           }
         }
@@ -276,12 +281,13 @@ export function ScannerView() {
           if (sampled[k].confidence < LOW_CONFIDENCE_THRESHOLD) lowKeys.add(k);
         }
 
-        setOllStickers((prev) => ({
-          ...prev,
+        setOllStickers({
           u9,
           frontTop3: fTop3,
           rightTop3: rTop3,
-        }));
+          backTop3: ["green", "green", "green"],
+          leftTop3: ["green", "green", "green"],
+        });
         setLowConfidenceKeys(lowKeys);
         setOllFromShot2(false);
 
@@ -475,21 +481,20 @@ export function ScannerView() {
   ]);
 
   // Compute live match from current sticker state (works seamlessly for both webcam and tap-to-fix)
-  const matched: ScannedMatch | null = useMemo(() => {
-    if (mode === "PLL") {
-      return recognizeScannedPLL(pllStickers.frontTop3, pllStickers.rightTop3);
-    }
-    if (ollEollMatch) return ollEollMatch;
-    const fullOll = recognizeScannedOLL({
-      ...ollStickers,
-      fromShot2Hold: ollFromShot2,
-    });
-    if (fullOll) return fullOll;
-    if (lookMode === "2look") {
-      return recognizeScannedEOLL(ollStickers.u9);
-    }
-    return null;
-  }, [lookMode, mode, ollEollMatch, ollFromShot2, ollStickers, pllStickers]);
+  const matched: ScannedMatch | null = useMemo(
+    () =>
+      computeScannerMatch({
+        mode,
+        lookMode,
+        ollStep,
+        ollLocked,
+        ollFromShot2,
+        ollEollMatch,
+        pllStickers,
+        ollStickers,
+      }),
+    [lookMode, mode, ollEollMatch, ollFromShot2, ollLocked, ollStep, ollStickers, pllStickers]
+  );
 
   const matchedPref = matched ? prefById.get(matched.algCase.id) : undefined;
   const hasCustomAlg = Boolean(
@@ -700,7 +705,11 @@ export function ScannerView() {
               }}
               onChangeOll={(next) => {
                 setOllStickers(next);
-                setOllFromShot2(false);
+                setOllFromShot2((prev) => nextOllFromShot2OnManualEdit(prev));
+                if (ollStep === 2 && !ollLocked) {
+                  setOllStep(1);
+                  trackerRef.current.reset();
+                }
                 setOllEollMatch(null);
                 setLowConfidenceKeys(new Set());
               }}

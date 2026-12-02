@@ -78,4 +78,39 @@ describe("useWebcam hook", () => {
     expect(result.current.status).toBe("error");
     expect(result.current.error).toMatch(/camera/i);
   });
+
+  it("stops tracks if getUserMedia resolves after unmount or stop() cancellation", async () => {
+    const stopTrack = vi.fn();
+    let resolveStream!: (stream: MediaStream) => void;
+    const pendingPromise = new Promise<MediaStream>((resolve) => {
+      resolveStream = resolve;
+    });
+
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia: vi.fn().mockReturnValue(pendingPromise),
+        enumerateDevices: vi.fn().mockResolvedValue([]),
+      },
+      configurable: true,
+    });
+
+    const { result, unmount } = renderHook(() => useWebcam());
+    act(() => {
+      void result.current.start();
+    });
+    expect(result.current.status).toBe("starting");
+
+    // Unmount BEFORE getUserMedia resolves
+    unmount();
+
+    await act(async () => {
+      resolveStream({
+        getTracks: () => [{ stop: stopTrack }],
+        getVideoTracks: () => [{ getSettings: () => ({}), stop: stopTrack }],
+      } as unknown as MediaStream);
+      await pendingPromise;
+    });
+
+    expect(stopTrack).toHaveBeenCalledTimes(1);
+  });
 });

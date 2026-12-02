@@ -20,27 +20,34 @@ function describeCameraError(err: unknown): string {
   return "Could not access camera. Check browser permissions or tap stickers manually.";
 }
 
+function stopTracks(stream: MediaStream | null): void {
+  if (!stream) return;
+  for (const track of stream.getTracks()) {
+    track.stop();
+  }
+}
+
 export function useWebcam() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const mountedRef = useRef(true);
+  const requestIdRef = useRef(0);
+
   const [status, setStatus] = useState<WebcamStatus>("idle");
   const [error, setError] = useState<string | null>(null);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [activeDeviceId, setActiveDeviceId] = useState("");
 
   const stopStream = useCallback(() => {
-    if (streamRef.current) {
-      for (const track of streamRef.current.getTracks()) {
-        track.stop();
-      }
-      streamRef.current = null;
-    }
+    stopTracks(streamRef.current);
+    streamRef.current = null;
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
   }, []);
 
   const stop = useCallback(() => {
+    requestIdRef.current += 1;
     stopStream();
     setStatus("idle");
     setError(null);
@@ -48,6 +55,7 @@ export function useWebcam() {
 
   const start = useCallback(
     async (deviceId?: string) => {
+      const reqId = ++requestIdRef.current;
       stopStream();
       setError(null);
 
@@ -65,7 +73,11 @@ export function useWebcam() {
       setStatus("starting");
       try {
         const videoConstraint: MediaTrackConstraints = deviceId
-          ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+          ? {
+              deviceId: { exact: deviceId },
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+            }
           : { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } };
 
         const stream = await navigator.mediaDevices.getUserMedia({
@@ -73,10 +85,21 @@ export function useWebcam() {
           audio: false,
         });
 
+        // If unmounted, stopped, or superseded by a newer start(), immediately release hardware
+        if (!mountedRef.current || reqId !== requestIdRef.current) {
+          stopTracks(stream);
+          return;
+        }
+
         streamRef.current = stream;
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
           await videoRef.current.play().catch(() => {});
+        }
+
+        if (!mountedRef.current || reqId !== requestIdRef.current) {
+          stopStream();
+          return;
         }
 
         const currentTrack = stream.getVideoTracks()[0];
@@ -85,11 +108,16 @@ export function useWebcam() {
 
         if (navigator.mediaDevices.enumerateDevices) {
           const all = await navigator.mediaDevices.enumerateDevices();
+          if (!mountedRef.current || reqId !== requestIdRef.current) {
+            stopStream();
+            return;
+          }
           setDevices(all.filter((d) => d.kind === "videoinput"));
         }
 
         setStatus("active");
       } catch (err) {
+        if (!mountedRef.current || reqId !== requestIdRef.current) return;
         stopStream();
         setStatus("error");
         setError(describeCameraError(err));
@@ -105,7 +133,14 @@ export function useWebcam() {
     [start]
   );
 
-  useEffect(() => stopStream, [stopStream]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      requestIdRef.current += 1;
+      stopStream();
+    };
+  }, [stopStream]);
 
   return {
     videoRef,
