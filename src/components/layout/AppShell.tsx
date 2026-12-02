@@ -6,6 +6,7 @@ import {
   BarChart3,
   BookOpen,
   Box,
+  Camera,
   Settings,
   Target,
   Timer,
@@ -18,6 +19,8 @@ function NavIcon({ icon }: { icon: NavRoute["icon"] }) {
   switch (icon) {
     case "timer":
       return <Timer className={cls} />;
+    case "camera":
+      return <Camera className={cls} />;
     case "target":
       return <Target className={cls} />;
     case "book":
