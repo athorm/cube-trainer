@@ -141,6 +141,58 @@ test.describe("CubeLens Phases 0-1 smoke suite", () => {
 
     await expect(page.getByTestId("scanner-case-name")).toHaveText("OLL 27 (Sune)");
     await expect(page.getByTestId("scanner-alg")).toContainText("R U R' U R U2 R'");
+
+    // F2L: switch mode and select UFR:1 (White CW) + UB:0 (Front-match) -> F2L 4 (R U R')
+    await page.getByRole("radio", { name: "F2L · FR slot" }).click();
+    await page
+      .getByTestId("f2l-corner-slot")
+      .getByRole("radio", { name: "UFR" })
+      .click();
+    await page
+      .getByTestId("f2l-corner-ori")
+      .getByRole("radio", { name: "White CW" })
+      .click();
+    await page
+      .getByTestId("f2l-edge-slot")
+      .getByRole("radio", { name: "UB" })
+      .click();
+    await page
+      .getByTestId("f2l-edge-ori")
+      .getByRole("radio", { name: "Front-match" })
+      .click();
+
+    await expect(page.getByTestId("scanner-case-name")).toHaveText("F2L 4");
+    await expect(page.getByTestId("scanner-alg")).toContainText("R U R'");
+    expect(errors).toEqual([]);
+  });
+
+  test("Timer Verify modal blocks Spacebar timer arming and closes cleanly without console errors", async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (err) => errors.push(err.message));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+
+    await page.goto("/");
+    await expect(page.getByTestId("scramble-display")).not.toHaveText(
+      "Generating scramble..."
+    );
+
+    await page.getByRole("button", { name: "Verify" }).click();
+    const dialog = page.getByRole("dialog", { name: "Verify scramble" });
+    await expect(dialog).toBeVisible();
+
+    // Holding Spacebar while Verify modal is open must NOT arm or start the timer
+    await page.keyboard.down("Space");
+    await page.waitForTimeout(360);
+    await page.keyboard.up("Space");
+    await expect(page.getByTestId("timer-display")).toHaveText("0.00");
+
+    // Escape closes modal cleanly
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
     expect(errors).toEqual([]);
   });
 });
