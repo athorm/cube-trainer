@@ -310,7 +310,7 @@ export function TimerView() {
           timer.pressUp();
         }}
         onPointerCancel={() => timer.cancelHold()}
-        className={`flex-1 flex flex-col items-center justify-center select-none touch-none cursor-pointer ${
+        className={`relative z-20 flex-1 flex flex-col items-center justify-center select-none touch-none cursor-pointer ${
           liveGuideEnabled
             ? "py-3 md:py-5 min-h-[140px] md:min-h-[200px]"
             : "py-8 md:py-6 min-h-[200px]"
@@ -391,7 +391,7 @@ export function TimerView() {
 
       {/* Bottom workspace: Horizontally swipeable cards on mobile, 3-column grid on desktop */}
       <section
-        className={`space-y-2.5 transition-opacity duration-150 ${
+        className={`relative z-10 space-y-2.5 transition-opacity duration-150 ${
           isRunning ? "opacity-10 pointer-events-none" : "opacity-100"
         }`}
       >

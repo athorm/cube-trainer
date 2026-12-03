@@ -97,7 +97,7 @@ export function LiveAlgGuidePanel({
   } = webcam;
 
   const [flipHorizontal, setFlipHorizontal] = useState(false);
-  const [showMobile3d, setShowMobile3d] = useState(false);
+  const [showMobile3d, setShowMobile3d] = useState(true);
   const [modelState, setModelState] = useState<"idle" | "loading" | "ready" | "error">(
     "idle"
   );
@@ -579,14 +579,14 @@ export function LiveAlgGuidePanel({
           {webcam.devices.length > 1 && (
             <CustomSelect
               ariaLabel="Select live guide webcam"
-              align="right"
+              align="left"
               value={webcam.activeDeviceId}
               onChange={(id) => void webcam.switchDevice(id)}
               options={webcam.devices.map((d, idx) => ({
                 value: d.deviceId,
                 label: d.label || `Camera ${idx + 1}`,
               }))}
-              className="max-w-[140px]"
+              className="max-w-[180px]"
             />
           )}
         </div>
