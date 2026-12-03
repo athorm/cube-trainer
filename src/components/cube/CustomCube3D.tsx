@@ -7,6 +7,10 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { ScrambleNet2DSvg } from "@/components/cube/ScrambleNet2DSvg";
 import {
+  beginCube3DInteraction,
+  endCube3DInteraction,
+} from "@/lib/cube/cube3dActivity";
+import {
   buildCubieGrid,
   buildPlaybackTimeline,
   type Axis3,
@@ -287,23 +291,26 @@ export function CustomCube3D({
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const roomEnv = new RoomEnvironment();
-    const envTarget = pmrem.fromScene(roomEnv, 0.04);
-    scene.environment = envTarget.texture;
-    scene.environmentIntensity = 0.24;
-    roomEnv.dispose();
-    pmrem.dispose();
+    let envTarget: THREE.WebGLRenderTarget | null = null;
+    if (!mobile) {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const roomEnv = new RoomEnvironment();
+      envTarget = pmrem.fromScene(roomEnv, 0.04);
+      scene.environment = envTarget.texture;
+      scene.environmentIntensity = 0.24;
+      roomEnv.dispose();
+      pmrem.dispose();
+    }
 
     const camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 0.1, 60);
 
-    // High-contrast studio 3-point lighting (sculpts faces without washing out color)
-    const ambient = new THREE.AmbientLight(0xffffff, 0.15);
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.18);
+    // High-contrast studio 3-point lighting (mobile skips heavy PMREM IBL shader)
+    const ambient = new THREE.AmbientLight(0xffffff, mobile ? 0.28 : 0.15);
+    const keyLight = new THREE.DirectionalLight(0xffffff, mobile ? 1.3 : 1.18);
     keyLight.position.set(5, 9, 6);
-    const rimLight = new THREE.DirectionalLight(0xc7d7ff, 0.32);
+    const rimLight = new THREE.DirectionalLight(0xc7d7ff, mobile ? 0.42 : 0.32);
     rimLight.position.set(-6, 3, -5);
-    const fillLight = new THREE.DirectionalLight(0xfff1dc, 0.14);
+    const fillLight = new THREE.DirectionalLight(0xfff1dc, mobile ? 0.24 : 0.14);
     fillLight.position.set(-4, -5, 4);
     scene.add(ambient, keyLight, rimLight, fillLight);
 
@@ -401,10 +408,18 @@ export function CustomCube3D({
     let cameraDist = computeCameraDist(1);
     let dragging = false;
     let orbited = false;
+    let interactionHeld = false;
     let lastX = 0;
     let lastY = 0;
     let rafId = 0;
     let disposed = false;
+
+    const setInteractionHeld = (active: boolean) => {
+      if (active === interactionHeld) return;
+      interactionHeld = active;
+      if (active) beginCube3DInteraction();
+      else endCube3DInteraction(350);
+    };
 
     const scheduleRender = () => {
       if (disposed || rafId !== 0) return;
@@ -426,6 +441,7 @@ export function CustomCube3D({
 
     const onPointerDown = (e: PointerEvent) => {
       dragging = true;
+      setInteractionHeld(true);
       lastX = e.clientX;
       lastY = e.clientY;
       renderer.domElement.setPointerCapture(e.pointerId);
@@ -484,8 +500,9 @@ export function CustomCube3D({
       const dPhi = targetPhi - phi;
       const orbitMoving = Math.abs(dTheta) > 0.0005 || Math.abs(dPhi) > 0.0005;
       if (orbitMoving) {
-        theta += dTheta * 0.18;
-        phi += dPhi * 0.18;
+        const damp = dragging ? 0.5 : 0.2;
+        theta += dTheta * damp;
+        phi += dPhi * damp;
       } else {
         theta = targetTheta;
         phi = targetPhi;
@@ -500,6 +517,7 @@ export function CustomCube3D({
 
       const turn = activeTurnRef.current;
       if (turn) {
+        setInteractionHeld(true);
         const rawT = Math.min(1, (now - turn.startMs) / turn.durationMs);
         const eased = easeInOutCubic(rawT);
         const curAngle = turn.angleRad * eased;
@@ -535,7 +553,9 @@ export function CustomCube3D({
       renderer.render(scene, camera);
 
       // Only continue RAF while dragging, damping orbit, or animating a move (0% idle GPU)
-      if (dragging || orbitMoving || activeTurnRef.current !== null) {
+      const busy = dragging || orbitMoving || activeTurnRef.current !== null;
+      setInteractionHeld(busy);
+      if (busy) {
         scheduleRender();
       }
     };
@@ -547,6 +567,7 @@ export function CustomCube3D({
 
     return () => {
       disposed = true;
+      setInteractionHeld(false);
       if (rafId !== 0) cancelAnimationFrame(rafId);
       requestRenderRef.current = null;
       ro.disconnect();
@@ -567,7 +588,7 @@ export function CustomCube3D({
       bodyMat.dispose();
       tileGeo.dispose();
       for (const mat of Object.values(faceMaterials)) mat.dispose();
-      envTarget.dispose();
+      envTarget?.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);

@@ -12,6 +12,7 @@ import {
   SurfaceCard,
 } from "@/components/ui/primitives";
 import { useWebcam } from "@/hooks/useWebcam";
+import { isCube3DInteracting } from "@/lib/cube/cube3dActivity";
 import { invertMoves, isValidAlg } from "@/lib/cube/engine";
 import { db } from "@/lib/db";
 import { drawCoverFrame } from "@/lib/vision/canvas";
@@ -221,6 +222,12 @@ export function LiveAlgGuidePanel({
       if (cancelled) return;
       const models = modelsRef.current;
       const video = videoRef.current;
+
+      // Yield main thread completely while user is dragging or playing the 3D cube on mobile WASM
+      if (models?.backend === "wasm" && isCube3DInteracting()) {
+        timer = setTimeout(() => void tick(), 120);
+        return;
+      }
 
       if (models && video && video.readyState >= 2) {
         try {
