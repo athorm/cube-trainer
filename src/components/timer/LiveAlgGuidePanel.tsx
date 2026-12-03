@@ -462,28 +462,11 @@ export function LiveAlgGuidePanel({
               </p>
             ) : locked ? (
               <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div
-                    data-testid="live-guide-case"
-                    className="text-base md:text-lg font-semibold text-zinc-100 truncate"
-                  >
-                    {locked.match.algCase.name}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      setShowMobile3d((v) => !v);
-                      e.currentTarget.blur();
-                    }}
-                    className={`md:hidden inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium border transition-colors cursor-pointer shrink-0 ${
-                      showMobile3d
-                        ? "bg-white/[0.12] text-zinc-100 border-white/20"
-                        : "bg-white/[0.04] text-zinc-400 border-white/10"
-                    }`}
-                  >
-                    <Box className="h-3 w-3" />
-                    <span>{showMobile3d ? "Hide 3D" : "3D"}</span>
-                  </button>
+                <div
+                  data-testid="live-guide-case"
+                  className="text-base md:text-lg font-semibold text-zinc-100 truncate"
+                >
+                  {locked.match.algCase.name}
                 </div>
 
                 {/* Desktop keeps direction + alg inline in middle column; mobile renders them full-width below */}
@@ -602,18 +585,39 @@ export function LiveAlgGuidePanel({
             </ActionButton>
           </div>
 
-          {webcam.devices.length > 1 && (
-            <CustomSelect
-              ariaLabel="Select live guide webcam"
-              align="left"
-              value={webcam.activeDeviceId}
-              onChange={(id) => void webcam.switchDevice(id)}
-              options={webcam.devices.map((d, idx) => ({
-                value: d.deviceId,
-                label: d.label || `Camera ${idx + 1}`,
-              }))}
-              className="max-w-[180px]"
-            />
+          {(webcam.devices.length > 1 || locked) && (
+            <div className="flex w-full items-center justify-between gap-2">
+              {webcam.devices.length > 1 ? (
+                <CustomSelect
+                  ariaLabel="Select live guide webcam"
+                  align="left"
+                  value={webcam.activeDeviceId}
+                  onChange={(id) => void webcam.switchDevice(id)}
+                  options={webcam.devices.map((d, idx) => ({
+                    value: d.deviceId,
+                    label: d.label || `Camera ${idx + 1}`,
+                  }))}
+                  className="flex-1 min-w-0 max-w-[200px]"
+                />
+              ) : (
+                <span />
+              )}
+
+              {locked && (
+                <ActionButton
+                  size="sm"
+                  variant={showMobile3d ? "default" : "ghost"}
+                  onClick={(e) => {
+                    setShowMobile3d((v) => !v);
+                    e.currentTarget.blur();
+                  }}
+                  className="shrink-0"
+                >
+                  <Box className="h-3.5 w-3.5" />
+                  <span>{showMobile3d ? "Hide 3D" : "Show 3D"}</span>
+                </ActionButton>
+              )}
+            </div>
           )}
         </div>
 
