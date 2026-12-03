@@ -1,5 +1,3 @@
-"use client";
-
 const FACES = ["U", "D", "R", "L", "F", "B"] as const;
 const AXIS_OF: Record<(typeof FACES)[number], number> = {
   U: 0,
@@ -11,13 +9,26 @@ const AXIS_OF: Record<(typeof FACES)[number], number> = {
 };
 const MODIFIERS = ["", "'", "2"] as const;
 
-function fallbackScramble333(length = 20): string {
+function randomIndex(max: number): number {
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    const buf = new Uint32Array(1);
+    crypto.getRandomValues(buf);
+    return buf[0] % max;
+  }
+  return Math.floor(Math.random() * max);
+}
+
+/**
+ * Pure-TS 20-move non-redundant 3x3 scramble generator (never repeats the same face
+ * or redundant parallel-axis triplets like R L R). Instant, zero WebWorker/WASM bundle.
+ */
+export function generateScramble333Sync(length = 20): string {
   const moves: string[] = [];
   let prevFace: (typeof FACES)[number] | null = null;
   let prevPrevFace: (typeof FACES)[number] | null = null;
 
   while (moves.length < length) {
-    const face = FACES[Math.floor(Math.random() * FACES.length)];
+    const face = FACES[randomIndex(FACES.length)];
     if (face === prevFace) continue;
     if (
       prevFace &&
@@ -27,7 +38,7 @@ function fallbackScramble333(length = 20): string {
     ) {
       continue;
     }
-    const mod = MODIFIERS[Math.floor(Math.random() * MODIFIERS.length)];
+    const mod = MODIFIERS[randomIndex(MODIFIERS.length)];
     moves.push(`${face}${mod}`);
     prevPrevFace = prevFace;
     prevFace = face;
@@ -35,25 +46,6 @@ function fallbackScramble333(length = 20): string {
   return moves.join(" ");
 }
 
-/**
- * Generates a WCA random-state 3x3 scramble via cubing/scramble in the browser,
- * falling back cleanly to a non-canceling 20-move scramble if WebWorkers are unavailable.
- */
-export async function generateScramble333(): Promise<string> {
-  if (typeof window === "undefined") {
-    return fallbackScramble333();
-  }
-  try {
-    const { randomScrambleForEvent } = await import("cubing/scramble");
-    const alg = await Promise.race([
-      randomScrambleForEvent("333"),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error("scramble timeout")), 2500)
-      ),
-    ]);
-    const text = alg.toString().trim();
-    return text || fallbackScramble333();
-  } catch {
-    return fallbackScramble333();
-  }
+export async function generateScramble333(length = 20): Promise<string> {
+  return generateScramble333Sync(length);
 }
