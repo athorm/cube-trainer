@@ -344,10 +344,10 @@ export function LiveAlgGuidePanel({
       className="anim-panel w-full max-w-5xl p-3 md:p-4 border-white/15 bg-[#111114]/95"
     >
       <div className="flex flex-col gap-3 md:grid md:grid-cols-12 md:gap-4 md:items-center">
-        {/* Mobile: compact side-by-side row (mini camera + alg); Desktop: contents into 12-col grid */}
-        <div className="flex items-start gap-3 md:contents">
+        {/* Mobile: compact side-by-side header (mini camera + title/status); Desktop: contents into 12-col grid */}
+        <div className="flex items-center gap-3 md:contents">
           {/* Left: Compact thumbnail on mobile, larger feed on desktop */}
-          <div className="w-[128px] sm:w-[156px] shrink-0 md:w-auto md:shrink md:col-span-4 space-y-2">
+          <div className="w-[116px] sm:w-[144px] shrink-0 md:w-auto md:shrink md:col-span-4 space-y-2">
             <div className="relative w-full aspect-[4/3] overflow-hidden rounded-lg bg-[#09090b] border border-white/[0.08]">
               <video
                 ref={webcam.videoRef}
@@ -486,34 +486,37 @@ export function LiveAlgGuidePanel({
                   </button>
                 </div>
 
-                {!hasCustomAlg && (
-                  <div
-                    className={`rounded-lg px-2.5 py-1.5 md:px-3 md:py-2 text-[11px] md:text-xs font-medium border ${
-                      locked.match.preAuf
-                        ? "bg-amber-500/10 text-amber-200 border-amber-500/25"
-                        : "bg-emerald-500/10 text-emerald-200 border-emerald-500/25"
-                    }`}
-                  >
-                    {formatTopTurnInstruction(locked.match.preAuf, locked.frontFace)}
-                  </div>
-                )}
+                {/* Desktop keeps direction + alg inline in middle column; mobile renders them full-width below */}
+                <div className="hidden md:block space-y-2.5">
+                  {!hasCustomAlg && (
+                    <div
+                      className={`rounded-lg px-3 py-2 text-xs font-medium border ${
+                        locked.match.preAuf
+                          ? "bg-amber-500/10 text-amber-200 border-amber-500/25"
+                          : "bg-emerald-500/10 text-emerald-200 border-emerald-500/25"
+                      }`}
+                    >
+                      {formatTopTurnInstruction(locked.match.preAuf, locked.frontFace)}
+                    </div>
+                  )}
 
-                <div className="surface-inset rounded-lg px-3 py-2 md:px-3.5 md:py-3">
-                  <p
-                    data-testid="live-guide-alg"
-                    className="font-mono text-sm sm:text-base md:text-xl font-medium text-white tracking-wide break-words"
-                  >
-                    {activeAlg}
+                  <div className="surface-inset rounded-lg px-3.5 py-3">
+                    <p
+                      data-testid="live-guide-alg"
+                      className="font-mono text-xl font-medium text-white tracking-wide break-words"
+                    >
+                      {activeAlg}
+                    </p>
+                  </div>
+
+                  <p className="text-[11px] text-zinc-500">
+                    {locked.guideStage === "PLL"
+                      ? "Locked on PLL while you execute. Finish the cube or click Rescan."
+                      : locked.guideStage === "EOLL"
+                        ? "Locked while you orient edges — advances automatically once Yellow cross is done."
+                        : "Locked on OLL while you execute — advances automatically to PLL once top is all Yellow."}
                   </p>
                 </div>
-
-                <p className="hidden md:block text-[11px] text-zinc-500">
-                  {locked.guideStage === "PLL"
-                    ? "Locked on PLL while you execute. Finish the cube or click Rescan."
-                    : locked.guideStage === "EOLL"
-                      ? "Locked while you orient edges — advances automatically once Yellow cross is done."
-                      : "Locked on OLL while you execute — advances automatically to PLL once top is all Yellow."}
-                </p>
               </div>
             ) : (
               <div className="space-y-1 md:space-y-1.5 md:py-4">
@@ -534,6 +537,29 @@ export function LiveAlgGuidePanel({
             )}
           </div>
         </div>
+
+        {/* Mobile full-width holding hint & algorithm (no cramped strip beside thumbnail) */}
+        {locked && !(webcam.error || modelError) && (
+          <div className="md:hidden space-y-2">
+            {!hasCustomAlg && (
+              <div
+                className={`rounded-lg px-3 py-2 text-xs font-medium border ${
+                  locked.match.preAuf
+                    ? "bg-amber-500/10 text-amber-200 border-amber-500/25"
+                    : "bg-emerald-500/10 text-emerald-200 border-emerald-500/25"
+                }`}
+              >
+                {formatTopTurnInstruction(locked.match.preAuf, locked.frontFace)}
+              </div>
+            )}
+
+            <div className="surface-inset rounded-lg px-3.5 py-2.5">
+              <p className="font-mono text-base font-medium text-white tracking-wide break-words">
+                {activeAlg}
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* Mobile compact camera controls bar (wraps cleanly, zero overflow) */}
         <div className="flex md:hidden flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-white/[0.07]">
@@ -597,7 +623,7 @@ export function LiveAlgGuidePanel({
             locked && showMobile3d ? "flex" : "hidden md:flex"
           } md:col-span-4 flex-col items-center gap-1.5`}
         >
-          <div className="w-full h-[210px] md:h-[290px] surface-inset rounded-xl p-2 flex items-center justify-center">
+          <div className="w-full h-[245px] md:h-[290px] surface-inset rounded-xl p-2 flex items-center justify-center">
             {locked ? (
               <TwistyPlayer
                 alg={activeAlg}

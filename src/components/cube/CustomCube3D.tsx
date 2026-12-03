@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pause, Play, RotateCcw, SkipBack, SkipForward } from "lucide-react";
+import { Focus, Pause, Play, RotateCcw, SkipBack, SkipForward } from "lucide-react";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
@@ -132,8 +132,10 @@ export function CustomCube3D({
   const [activeMoveIdx, setActiveMoveIdx] = useState<number | null>(null);
   const [localSpeed, setLocalSpeed] = useState<number>(1);
   const [webglFailed, setWebglFailed] = useState(false);
+  const [isOrbited, setIsOrbited] = useState(false);
 
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const resetViewRef = useRef<(() => void) | null>(null);
   const cubiesRef = useRef<CubieEntry[]>([]);
   const cubeRootRef = useRef<THREE.Group | null>(null);
   const pivotRef = useRef<THREE.Group | null>(null);
@@ -227,7 +229,7 @@ export function CustomCube3D({
     [applyStickerState, detachPivotToRoot]
   );
 
-  // Reset to step 0 whenever setupState or alg changes
+  // Reset to step 0 and home view whenever setupState or alg changes
   useEffect(() => {
     activeTurnRef.current = null;
     isPlayingRef.current = false;
@@ -237,6 +239,7 @@ export function CustomCube3D({
     setActiveMoveIdx(null);
     detachPivotToRoot();
     applyStickerState(timeline.states[0]);
+    resetViewRef.current?.();
   }, [applyStickerState, detachPivotToRoot, timeline]);
 
   // Build & run Three.js scene (rebuilds cleanly when cubeStyle switches)
@@ -371,8 +374,20 @@ export function CustomCube3D({
     let targetPhi = HOME_PHI;
     let cameraDist = computeCameraDist(1);
     let dragging = false;
+    let orbited = false;
     let lastX = 0;
     let lastY = 0;
+
+    const resetView = () => {
+      targetTheta = HOME_THETA;
+      targetPhi = HOME_PHI;
+      if (orbited) {
+        orbited = false;
+        setIsOrbited(false);
+      }
+    };
+    resetViewRef.current = resetView;
+    setIsOrbited(false);
 
     const onPointerDown = (e: PointerEvent) => {
       dragging = true;
@@ -388,6 +403,13 @@ export function CustomCube3D({
       lastY = e.clientY;
       targetTheta -= dx * 0.01;
       targetPhi = Math.max(0.18, Math.min(Math.PI - 0.18, targetPhi - dy * 0.01));
+      const movedAway =
+        Math.abs(targetTheta - HOME_THETA) > 0.06 ||
+        Math.abs(targetPhi - HOME_PHI) > 0.06;
+      if (movedAway !== orbited) {
+        orbited = movedAway;
+        setIsOrbited(movedAway);
+      }
     };
     const onPointerUp = (e: PointerEvent) => {
       dragging = false;
@@ -396,8 +418,7 @@ export function CustomCube3D({
       }
     };
     const onDblClick = () => {
-      targetTheta = HOME_THETA;
-      targetPhi = HOME_PHI;
+      resetView();
     };
 
     renderer.domElement.addEventListener("pointerdown", onPointerDown);
@@ -479,6 +500,7 @@ export function CustomCube3D({
       renderer.domElement.removeEventListener("pointercancel", onPointerUp);
       renderer.domElement.removeEventListener("dblclick", onDblClick);
       activeTurnRef.current = null;
+      resetViewRef.current = null;
       cubiesRef.current = [];
       cubeRootRef.current = null;
       pivotRef.current = null;
@@ -566,6 +588,24 @@ export function CustomCube3D({
             aria-label="Interactive 3D speedcube"
             title="Drag to orbit · Double-click to reset view"
           />
+        )}
+
+        {isOrbited && !webglFailed && (
+          <button
+            type="button"
+            aria-label="Reset cube orientation"
+            title="Return cube to original front orientation"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              resetViewRef.current?.();
+              e.currentTarget.blur();
+            }}
+            className="absolute top-2 left-2 inline-flex items-center gap-1 rounded-md bg-zinc-900/90 border border-white/15 px-2 py-1 text-[11px] font-medium text-zinc-200 hover:bg-zinc-800 hover:text-white active:scale-95 shadow-[0_4px_12px_rgba(0,0,0,0.45)] transition-[background-color,color,transform] duration-150 cursor-pointer"
+          >
+            <Focus className="h-3 w-3" />
+            <span>Reset view</span>
+          </button>
         )}
 
         {activeMoveIdx !== null && timeline.moves[activeMoveIdx] && (
