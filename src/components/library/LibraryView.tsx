@@ -1,16 +1,24 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Search } from "lucide-react";
 import { CaseDiagramSvg } from "@/components/cube/CaseDiagramSvg";
-import { CaseDetailDrawer } from "@/components/library/CaseDetailDrawer";
 import {
   CustomSelect,
   SegmentedControl,
   StatusBadge,
   SurfaceCard,
 } from "@/components/ui/primitives";
+
+const CaseDetailDrawer = dynamic(
+  () =>
+    import("@/components/library/CaseDetailDrawer").then(
+      (m) => m.CaseDetailDrawer
+    ),
+  { ssr: false }
+);
 import { getAlgCasesBySet } from "@/data/algs";
 import { db } from "@/lib/db";
 import { useSettingsStore } from "@/store/settings";

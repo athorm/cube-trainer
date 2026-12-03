@@ -1,13 +1,28 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Check, Copy, Eye, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { TwistyPlayer } from "@/components/cube/TwistyPlayer";
-import { LiveAlgGuidePanel } from "@/components/timer/LiveAlgGuidePanel";
-import { ScrambleVerifyModal } from "@/components/timer/ScrambleVerifyModal";
 import { SessionBar } from "@/components/timer/SessionBar";
 import { SolveList } from "@/components/timer/SolveList";
+
+const LiveAlgGuidePanel = dynamic(
+  () =>
+    import("@/components/timer/LiveAlgGuidePanel").then(
+      (m) => m.LiveAlgGuidePanel
+    ),
+  { ssr: false }
+);
+
+const ScrambleVerifyModal = dynamic(
+  () =>
+    import("@/components/timer/ScrambleVerifyModal").then(
+      (m) => m.ScrambleVerifyModal
+    ),
+  { ssr: false }
+);
 import {
   ActionButton,
   SegmentedControl,
@@ -465,13 +480,15 @@ export function TimerView() {
         </SurfaceCard>
       </section>
 
-      <ScrambleVerifyModal
-        open={verifyOpen}
-        scramble={scramble}
-        onVerified={() => setScrambleVerified(true)}
-        onMismatch={() => setScrambleVerified(false)}
-        onClose={() => setVerifyOpen(false)}
-      />
+      {verifyOpen && (
+        <ScrambleVerifyModal
+          open={verifyOpen}
+          scramble={scramble}
+          onVerified={() => setScrambleVerified(true)}
+          onMismatch={() => setScrambleVerified(false)}
+          onClose={() => setVerifyOpen(false)}
+        />
+      )}
     </div>
   );
 }
