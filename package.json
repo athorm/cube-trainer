@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev --turbopack",
-    "build": "next build",
+    "build": "npm run setup:onnx && next build",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
@@ -13,6 +13,7 @@
     "setup:onnx": "node scripts/setup-onnx.mjs"
   },
   "dependencies": {
+    "@vercel/analytics": "^2.0.1",
     "cubing": "^0.57.0",
     "dexie": "^4.0.11",
     "dexie-react-hooks": "^1.1.7",
