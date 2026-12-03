@@ -16,12 +16,12 @@ import type { CubeStyle } from "@/store/settings";
 import type { CubeState54, FaceColor } from "@/types/cube";
 
 const FACE_COLORS: Record<FaceColor, number> = {
-  U: 0xf1f2f5, // crisp speedcube white
-  D: 0xffd21f, // rich speedcube yellow
-  F: 0x12c458, // bright emerald green
-  B: 0x1c6df2, // cobalt blue
-  R: 0xe52534, // vibrant crimson red
-  L: 0xff7214, // bright tangerine orange
+  U: 0xe8ecf2, // crisp speedcube white (no highlight blowout)
+  D: 0xf5be00, // deep golden speedcube yellow
+  F: 0x00a843, // rich emerald speedcube green
+  B: 0x0d52d6, // saturated cobalt blue
+  R: 0xd61a2a, // deep crimson red
+  L: 0xf25600, // vivid tangerine orange
 };
 
 const HOME_THETA = 0.56; // ~32 deg right of Front
@@ -258,8 +258,8 @@ export function CustomCube3D({
 
     setWebglFailed(false);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMapping = THREE.NeutralToneMapping;
+    renderer.toneMappingExposure = 0.94;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.domElement.style.width = "100%";
     renderer.domElement.style.height = "100%";
@@ -274,19 +274,19 @@ export function CustomCube3D({
     const roomEnv = new RoomEnvironment();
     const envTarget = pmrem.fromScene(roomEnv, 0.04);
     scene.environment = envTarget.texture;
-    scene.environmentIntensity = 0.6;
+    scene.environmentIntensity = 0.24;
     roomEnv.dispose();
     pmrem.dispose();
 
     const camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 0.1, 60);
 
-    // Subtle studio 3-point lighting
-    const ambient = new THREE.AmbientLight(0xffffff, 0.34);
-    const keyLight = new THREE.DirectionalLight(0xffffff, 0.92);
-    keyLight.position.set(5, 8, 6);
-    const rimLight = new THREE.DirectionalLight(0xc7d7ff, 0.45);
+    // High-contrast studio 3-point lighting (sculpts faces without washing out color)
+    const ambient = new THREE.AmbientLight(0xffffff, 0.15);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.18);
+    keyLight.position.set(5, 9, 6);
+    const rimLight = new THREE.DirectionalLight(0xc7d7ff, 0.32);
     rimLight.position.set(-6, 3, -5);
-    const fillLight = new THREE.DirectionalLight(0xfff1dc, 0.25);
+    const fillLight = new THREE.DirectionalLight(0xfff1dc, 0.14);
     fillLight.position.set(-4, -5, 4);
     scene.add(ambient, keyLight, rimLight, fillLight);
 
@@ -300,7 +300,7 @@ export function CustomCube3D({
     // Dark internal speedcube core sphere (visible in seams while turning)
     const coreGeo = new THREE.SphereGeometry(1.22, 24, 24);
     const coreMat = new THREE.MeshStandardMaterial({
-      color: 0x0b0b0f,
+      color: 0x060609,
       roughness: 0.85,
       metalness: 0.05,
     });
@@ -317,10 +317,10 @@ export function CustomCube3D({
       isStickerless ? 0.14 : 0.105
     );
     const bodyMat = new THREE.MeshPhysicalMaterial({
-      color: isStickerless ? 0x16161b : 0x101014,
-      roughness: isStickerless ? 0.5 : 0.56,
+      color: isStickerless ? 0x0b0b0f : 0x08080c,
+      roughness: isStickerless ? 0.55 : 0.58,
       metalness: isStickerless ? 0.04 : 0.08,
-      clearcoat: isStickerless ? 0.12 : 0.12,
+      clearcoat: 0.1,
     });
 
     // Stickerless: wide flush beveled satin tiles; Stickered: crisp black-bordered glossy tiles
@@ -333,10 +333,10 @@ export function CustomCube3D({
     for (const face of ["U", "R", "F", "D", "L", "B"] as const) {
       faceMaterials[face] = new THREE.MeshPhysicalMaterial({
         color: FACE_COLORS[face],
-        roughness: isStickerless ? 0.28 : 0.14,
+        roughness: isStickerless ? 0.34 : 0.16,
         metalness: 0.0,
-        clearcoat: isStickerless ? 0.46 : 0.9,
-        clearcoatRoughness: isStickerless ? 0.2 : 0.11,
+        clearcoat: isStickerless ? 0.32 : 0.72,
+        clearcoatRoughness: isStickerless ? 0.14 : 0.08,
       });
     }
     faceMaterialsRef.current = faceMaterials;
