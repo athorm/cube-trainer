@@ -49,7 +49,11 @@ import {
   type ScannedMatch,
   type ScannerMode,
 } from "@/lib/vision/recognize";
-import { StabilityTracker } from "@/lib/vision/stability";
+import {
+  AutoRearmGate,
+  StabilityTracker,
+  type RearmState,
+} from "@/lib/vision/stability";
 import { useSettingsStore } from "@/store/settings";
 import type { LearnedStatus, UserAlgPref } from "@/types/cube";
 
@@ -141,6 +145,8 @@ export function ScannerView() {
     (CubeColorName | null)[] | null
   >(null);
   const [lockProgress, setLockProgress] = useState(0);
+  const [lockRequired, setLockRequired] = useState(3);
+  const [gateState, setGateState] = useState<RearmState>("ready");
   const [lockedScan, setLockedScan] = useState<LockedScan | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
 
@@ -149,6 +155,7 @@ export function ScannerView() {
   const cropCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const prevCornersRef = useRef<Point[] | null>(null);
   const trackerRef = useRef(new StabilityTracker(3));
+  const rearmGateRef = useRef(new AutoRearmGate());
   const autoStageRef = useRef<AutoGuideStage | null>(null);
   const f2lAccRef = useRef<CubeAccumulator>(
     new CubeAccumulator({ minFaceletFrames: 2 })
@@ -185,13 +192,16 @@ export function ScannerView() {
 
   const resetScan = useCallback(() => {
     trackerRef.current.reset();
+    rearmGateRef.current.reset();
     autoStageRef.current = null;
     f2lAccRef.current.reset();
     f2lLockedSlotRef.current = null;
     f2lLockedRef.current = false;
     prevCornersRef.current = null;
+    setGateState("ready");
     setLockedScan(null);
     setLockProgress(0);
+    setLockRequired(trackerRef.current.requiredFrames);
     setStatusNote(null);
   }, []);
 
@@ -243,6 +253,33 @@ export function ScannerView() {
             prevCornersRef.current = found.corners;
             setDetectedCorners(found.corners);
 
+            const nowMs = Date.now();
+            const presence = rearmGateRef.current.reportPresence(
+              Boolean(found.corners),
+              nowMs
+            );
+            if (presence.justRearmed) {
+              trackerRef.current.reset();
+              autoStageRef.current = null;
+              f2lAccRef.current.reset();
+              f2lLockedSlotRef.current = null;
+              f2lLockedRef.current = false;
+              setGateState("rearmed");
+              setLockProgress(0);
+              setLockRequired(trackerRef.current.requiredFrames);
+              setStatusNote("Ready for next cube — hold up any case to scan");
+            }
+
+            const lockCase = (key: string, scan: LockedScan, note: string) => {
+              rearmGateRef.current.markLocked(key, nowMs);
+              trackerRef.current.reset();
+              setGateState("locked");
+              setLockedScan(scan);
+              setStatusNote(note);
+              setLockProgress(0);
+              setLockRequired(trackerRef.current.requiredFrames);
+            };
+
             if (found.corners) {
               const pixels = ctx.getImageData(0, 0, FRAME_W, FRAME_H);
               const probs = await readCubeStickersOnnx(
@@ -258,11 +295,76 @@ export function ScannerView() {
                 if (f2lLockedRef.current) {
                   const previewObs = decodeObservationToPartialZ2(probs, inside);
                   setDetectedColors(previewObs ? previewObs.cellColors : null);
+
+                  if (previewObs && previewObs.seesYellowTop && previewObs.frontFace) {
+                    const previewF2l = recognizeScannedF2L(
+                      previewObs.partial,
+                      previewObs.frontFace
+                    );
+                    if (previewF2l.status === "matched") {
+                      const key = `F2L:${previewF2l.match.algCase.id}:${previewF2l.match.auf}:${previewObs.frontFace}`;
+                      const stab = rearmGateRef.current.pushInFrameOverride({
+                        key,
+                        valid: true,
+                        nowMs,
+                      });
+                      setLockRequired(stab.required);
+                      setLockProgress(stab.progress);
+                      if (stab.locked) {
+                        f2lLockedSlotRef.current = previewObs.frontFace;
+                        lockCase(
+                          key,
+                          {
+                            match: previewF2l.match,
+                            frontFace: previewObs.frontFace,
+                          },
+                          `Detected ${previewF2l.match.algCase.name} (${SLOT_COLOR_LABEL[previewObs.frontFace]} slot) — lower cube or rotate to next slot.`
+                        );
+                      }
+                    } else if (
+                      previewF2l.status === "solved" &&
+                      previewObs.frontFace === f2lLockedSlotRef.current
+                    ) {
+                      const stab = rearmGateRef.current.pushInFrameOverride({
+                        key: "F2L:solved",
+                        valid: true,
+                        nowMs,
+                      });
+                      setLockRequired(stab.required);
+                      setLockProgress(stab.progress);
+                      if (stab.locked) {
+                        rearmGateRef.current.reset();
+                        trackerRef.current.reset();
+                        f2lAccRef.current.reset();
+                        f2lLockedSlotRef.current = null;
+                        f2lLockedRef.current = false;
+                        setGateState("rearmed");
+                        setLockProgress(0);
+                        setLockRequired(trackerRef.current.requiredFrames);
+                        setStatusNote(
+                          "Slot solved! Rotate an unsolved F2L slot to Front-Right."
+                        );
+                      }
+                    } else {
+                      rearmGateRef.current.pushInFrameOverride({
+                        key: "",
+                        valid: false,
+                        nowMs,
+                      });
+                      setLockProgress(0);
+                    }
+                  } else {
+                    rearmGateRef.current.pushInFrameOverride({
+                      key: "",
+                      valid: false,
+                      nowMs,
+                    });
+                    setLockProgress(0);
+                  }
                 } else {
                   const frame = f2lAccRef.current.pushFrame(probs, inside);
                   if (frame) {
                     setDetectedColors(frame.cellColors);
-                    const nowMs = Date.now();
                     const targetSlot =
                       f2lLockedSlotRef.current ??
                       (frame.seesYellowTop ? frame.frontFace : null);
@@ -281,23 +383,25 @@ export function ScannerView() {
                       } else {
                         const f2lRes = recognizeScannedF2L(stateZ2, targetSlot);
                         if (f2lRes.status === "matched") {
-                          const key = `${f2lRes.match.algCase.id}:${f2lRes.match.auf}`;
+                          const key = `F2L:${f2lRes.match.algCase.id}:${f2lRes.match.auf}:${targetSlot}`;
                           const stab = trackerRef.current.pushFrame({
                             key,
                             valid: true,
                             nowMs,
                           });
+                          setLockRequired(stab.required);
                           setLockProgress(stab.progress);
                           if (stab.locked) {
                             f2lLockedRef.current = true;
-                            setLockedScan({
-                              match: f2lRes.match,
-                              frontFace: targetSlot,
-                            });
-                            setStatusNote(
-                              `Detected ${f2lRes.match.algCase.name} (${SLOT_COLOR_LABEL[targetSlot]} slot) — click Scan next after executing.`
+                            f2lLockedSlotRef.current = targetSlot;
+                            lockCase(
+                              key,
+                              {
+                                match: f2lRes.match,
+                                frontFace: targetSlot,
+                              },
+                              `Detected ${f2lRes.match.algCase.name} (${SLOT_COLOR_LABEL[targetSlot]} slot) — lower cube or rotate to next slot.`
                             );
-                            setLockProgress(0);
                           } else {
                             setStatusNote(`Reading ${f2lRes.match.algCase.name}...`);
                           }
@@ -346,7 +450,6 @@ export function ScannerView() {
 
                 if (obs) {
                   setDetectedColors(obs.cellColors);
-                  const nowMs = Date.now();
 
                   if (mode === "AUTO") {
                     if (obs.seesYellowTop) {
@@ -360,25 +463,44 @@ export function ScannerView() {
                           auto.stage,
                           auto.match.algCase.group
                         );
+                        const key = `${nextGuideStage}:${auto.match.algCase.id}:${auto.match.auf}`;
                         if (canAdvanceAutoStage(autoStageRef.current, nextGuideStage)) {
-                          const key = `${nextGuideStage}:${auto.match.algCase.id}:${auto.match.auf}`;
                           const stab = trackerRef.current.pushFrame({
                             key,
                             valid: true,
                             nowMs,
                           });
+                          setLockRequired(stab.required);
                           setLockProgress(stab.progress);
                           if (stab.locked) {
                             autoStageRef.current = nextGuideStage;
-                            setLockedScan({
-                              match: auto.match,
-                              frontFace: obs.frontFace ?? "F",
-                            });
-                            setStatusNote(
+                            lockCase(
+                              key,
+                              {
+                                match: auto.match,
+                                frontFace: obs.frontFace ?? "F",
+                              },
                               `Detected ${auto.stage}: ${auto.match.algCase.name}`
                             );
-                            trackerRef.current.reset();
-                            setLockProgress(0);
+                          }
+                        } else if (rearmGateRef.current.state === "locked") {
+                          const stab = rearmGateRef.current.pushInFrameOverride({
+                            key,
+                            valid: true,
+                            nowMs,
+                          });
+                          setLockRequired(stab.required);
+                          setLockProgress(stab.progress);
+                          if (stab.locked) {
+                            autoStageRef.current = nextGuideStage;
+                            lockCase(
+                              key,
+                              {
+                                match: auto.match,
+                                frontFace: obs.frontFace ?? "F",
+                              },
+                              `Detected ${auto.stage}: ${auto.match.algCase.name}`
+                            );
                           }
                         } else {
                           setLockProgress(0);
@@ -392,16 +514,26 @@ export function ScannerView() {
                           valid: true,
                           nowMs,
                         });
+                        setLockRequired(stab.required);
+                        setLockProgress(stab.progress);
                         if (stab.locked) {
                           autoStageRef.current = null;
+                          rearmGateRef.current.reset();
+                          trackerRef.current.reset();
+                          setGateState("ready");
                           setLockedScan(null);
                           setStatusNote("Last layer looks solved!");
-                          trackerRef.current.reset();
                           setLockProgress(0);
+                          setLockRequired(trackerRef.current.requiredFrames);
                         }
                       } else {
                         trackerRef.current.pushFrame({ key: "", valid: false, nowMs });
-                        if (!autoStageRef.current) {
+                        rearmGateRef.current.pushInFrameOverride({
+                          key: "",
+                          valid: false,
+                          nowMs,
+                        });
+                        if (rearmGateRef.current.state !== "locked") {
                           setStatusNote(
                             obs.frontFace
                               ? "Hold steady with Yellow on top — auto-detecting OLL / PLL..."
@@ -412,7 +544,12 @@ export function ScannerView() {
                       }
                     } else {
                       trackerRef.current.pushFrame({ key: "", valid: false, nowMs });
-                      if (!autoStageRef.current) {
+                      rearmGateRef.current.pushInFrameOverride({
+                        key: "",
+                        valid: false,
+                        nowMs,
+                      });
+                      if (rearmGateRef.current.state !== "locked") {
                         setStatusNote(
                           "Show the Yellow top face and two side faces (auto-detects OLL or PLL)."
                         );
@@ -427,24 +564,47 @@ export function ScannerView() {
                         lookMode,
                         obs.frontFace
                       );
-                      const key = match ? `${match.algCase.id}:${match.auf}` : "";
-                      const stab = trackerRef.current.pushFrame({
-                        key,
-                        valid: Boolean(match),
-                        nowMs,
-                      });
+                      const key = match
+                        ? `PLL:${match.algCase.id}:${match.auf}`
+                        : "";
+                      const stab =
+                        rearmGateRef.current.state === "locked"
+                          ? rearmGateRef.current.pushInFrameOverride({
+                              key,
+                              valid: Boolean(match),
+                              nowMs,
+                            })
+                          : trackerRef.current.pushFrame({
+                              key,
+                              valid: Boolean(match),
+                              nowMs,
+                            });
+                      setLockRequired(stab.required);
                       setLockProgress(stab.progress);
 
                       if (stab.locked && match) {
-                        setLockedScan({ match, frontFace: obs.frontFace });
-                        setStatusNote(`Detected ${match.algCase.name}`);
-                        trackerRef.current.markLocked(key, nowMs, 2500, true);
-                        setLockProgress(0);
-                      } else if (!match && isPllRowsSolved(obs.partial, obs.frontFace)) {
+                        lockCase(
+                          key,
+                          { match, frontFace: obs.frontFace },
+                          `Detected ${match.algCase.name}`
+                        );
+                      } else if (
+                        !match &&
+                        isPllRowsSolved(obs.partial, obs.frontFace) &&
+                        rearmGateRef.current.state !== "locked"
+                      ) {
                         setStatusNote("Last layer looks solved — no PLL needed.");
                       }
                     } else {
-                      setStatusNote("Show the Yellow top face and two side faces.");
+                      trackerRef.current.pushFrame({ key: "", valid: false, nowMs });
+                      rearmGateRef.current.pushInFrameOverride({
+                        key: "",
+                        valid: false,
+                        nowMs,
+                      });
+                      if (rearmGateRef.current.state !== "locked") {
+                        setStatusNote("Show the Yellow top face and two side faces.");
+                      }
                       setLockProgress(0);
                     }
                   } else {
@@ -455,9 +615,17 @@ export function ScannerView() {
                           obs.partial[i] === "yellow" || obs.partial[i] === "white"
                       );
                       if (allYellowTop) {
-                        setStatusNote(
-                          "Top face is already Yellow — switch to Auto or PLL."
-                        );
+                        trackerRef.current.pushFrame({ key: "", valid: false, nowMs });
+                        rearmGateRef.current.pushInFrameOverride({
+                          key: "",
+                          valid: false,
+                          nowMs,
+                        });
+                        if (rearmGateRef.current.state !== "locked") {
+                          setStatusNote(
+                            "Top face is already Yellow — switch to Auto or PLL."
+                          );
+                        }
                         setLockProgress(0);
                       } else {
                         const match = matchPartialCube(
@@ -466,23 +634,37 @@ export function ScannerView() {
                           lookMode,
                           obs.frontFace
                         );
-                        const key = match ? `${match.algCase.id}:${match.auf}` : "";
-                        const stab = trackerRef.current.pushFrame({
-                          key,
-                          valid: Boolean(match),
-                          nowMs,
-                        });
+                        const key = match
+                          ? `OLL:${match.algCase.id}:${match.auf}`
+                          : "";
+                        const stab =
+                          rearmGateRef.current.state === "locked"
+                            ? rearmGateRef.current.pushInFrameOverride({
+                                key,
+                                valid: Boolean(match),
+                                nowMs,
+                              })
+                            : trackerRef.current.pushFrame({
+                                key,
+                                valid: Boolean(match),
+                                nowMs,
+                              });
+                        setLockRequired(stab.required);
                         setLockProgress(stab.progress);
 
                         if (stab.locked && match) {
-                          setLockedScan({
-                            match,
-                            frontFace: obs.frontFace ?? "F",
-                          });
-                          setStatusNote(`Detected ${match.algCase.name}`);
-                          trackerRef.current.markLocked(key, nowMs, 2500, true);
-                          setLockProgress(0);
-                        } else if (!match) {
+                          lockCase(
+                            key,
+                            {
+                              match,
+                              frontFace: obs.frontFace ?? "F",
+                            },
+                            `Detected ${match.algCase.name}`
+                          );
+                        } else if (
+                          !match &&
+                          rearmGateRef.current.state !== "locked"
+                        ) {
                           setStatusNote(
                             obs.frontFace
                               ? "Hold steady with Yellow on top — reading OLL pattern..."
@@ -491,9 +673,17 @@ export function ScannerView() {
                         }
                       }
                     } else {
-                      setStatusNote(
-                        "Tilt cube so the Yellow top face and two side faces are visible."
-                      );
+                      trackerRef.current.pushFrame({ key: "", valid: false, nowMs });
+                      rearmGateRef.current.pushInFrameOverride({
+                        key: "",
+                        valid: false,
+                        nowMs,
+                      });
+                      if (rearmGateRef.current.state !== "locked") {
+                        setStatusNote(
+                          "Tilt cube so the Yellow top face and two side faces are visible."
+                        );
+                      }
                       setLockProgress(0);
                     }
                   }
@@ -614,9 +804,9 @@ export function ScannerView() {
                 height={FRAME_H}
                 corners={detectedCorners}
                 cellColors={detectedColors}
-                locked={Boolean(matched)}
+                locked={gateState === "locked" && lockProgress === 0}
                 lockProgress={lockProgress}
-                lockRequired={trackerRef.current.requiredFrames}
+                lockRequired={lockRequired}
               />
             )}
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { StabilityTracker } from "@/lib/vision/stability";
+import { AutoRearmGate, StabilityTracker } from "@/lib/vision/stability";
 
 describe("hands-free StabilityTracker", () => {
   it("locks only after 5 consecutive identical valid frames and resets on flicker", () => {
@@ -56,5 +56,121 @@ describe("hands-free StabilityTracker", () => {
     expect(tracker.pushFrame({ key: "SHOT2", valid: true, nowMs: 2900 }).locked).toBe(
       true
     );
+  });
+});
+
+describe("AutoRearmGate", () => {
+  it("ignores brief tracking dropouts (< 800ms) and resets the absence clock when cube returns", () => {
+    const gate = new AutoRearmGate({
+      absenceMs: 800,
+      overrideCooldownMs: 2000,
+      overrideFrames: 6,
+    });
+    gate.markLocked("PLL:pll-na:0", 1000);
+    expect(gate.state).toBe("locked");
+
+    // 700ms absence — still locked
+    expect(gate.reportPresence(false, 1100)).toEqual({
+      justRearmed: false,
+      state: "locked",
+    });
+    expect(gate.reportPresence(false, 1800)).toEqual({
+      justRearmed: false,
+      state: "locked",
+    });
+
+    // Cube briefly reappears at 1850ms — resets absence clock
+    expect(gate.reportPresence(true, 1850)).toEqual({
+      justRearmed: false,
+      state: "locked",
+    });
+
+    // Another 750ms absence after reappearing — still locked (not cumulative with earlier 700ms)
+    expect(gate.reportPresence(false, 1900)).toEqual({
+      justRearmed: false,
+      state: "locked",
+    });
+    expect(gate.reportPresence(false, 2650)).toEqual({
+      justRearmed: false,
+      state: "locked",
+    });
+  });
+
+  it("transitions to rearmed after >= 800ms continuous absence and clears lockedKey", () => {
+    const gate = new AutoRearmGate();
+    gate.markLocked("PLL:pll-na:0", 1000);
+
+    expect(gate.reportPresence(false, 1200)).toEqual({
+      justRearmed: false,
+      state: "locked",
+    });
+    expect(gate.reportPresence(false, 2000)).toEqual({
+      justRearmed: true,
+      state: "rearmed",
+    });
+    expect(gate.state).toBe("rearmed");
+    expect(gate.lockedKey).toBeNull();
+
+    // Subsequent absence ticks do not fire justRearmed twice
+    expect(gate.reportPresence(false, 2500)).toEqual({
+      justRearmed: false,
+      state: "rearmed",
+    });
+
+    // Holding the same case again after rearm locks cleanly via markLocked
+    gate.markLocked("PLL:pll-na:0", 2700);
+    expect(gate.state).toBe("locked");
+    expect(gate.lockedKey).toBe("PLL:pll-na:0");
+  });
+
+  it("enforces 2000ms cooldown, rejects identical lockedKey, and requires 6 frames for in-frame override", () => {
+    const gate = new AutoRearmGate();
+    gate.markLocked("PLL:pll-na:0", 1000);
+
+    // During 2000ms cooldown, even a different key makes zero progress
+    expect(
+      gate.pushInFrameOverride({ key: "OLL:oll-27:0", valid: true, nowMs: 2500 })
+    ).toEqual({ locked: false, progress: 0, required: 6 });
+
+    // After cooldown, the SAME locked key is still rejected
+    for (let i = 0; i < 7; i++) {
+      expect(
+        gate.pushInFrameOverride({
+          key: "PLL:pll-na:0",
+          valid: true,
+          nowMs: 3100 + i * 70,
+        })
+      ).toEqual({ locked: false, progress: 0, required: 6 });
+    }
+
+    // A DIFFERENT key after cooldown locks on the 6th consecutive frame
+    for (let i = 1; i <= 5; i++) {
+      expect(
+        gate.pushInFrameOverride({
+          key: "OLL:oll-27:0",
+          valid: true,
+          nowMs: 4000 + i * 70,
+        })
+      ).toEqual({ locked: false, progress: i, required: 6 });
+    }
+    expect(
+      gate.pushInFrameOverride({
+        key: "OLL:oll-27:0",
+        valid: true,
+        nowMs: 4420,
+      })
+    ).toEqual({ locked: true, progress: 6, required: 6 });
+  });
+
+  it("resets back to ready cleanly", () => {
+    const gate = new AutoRearmGate();
+    gate.markLocked("F2L:f2l-01:0:F", 1000);
+    gate.reset();
+    expect(gate.state).toBe("ready");
+    expect(gate.lockedKey).toBeNull();
+    expect(gate.reportPresence(false, 5000)).toEqual({
+      justRearmed: false,
+      state: "ready",
+    });
   });
 });
