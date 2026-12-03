@@ -178,7 +178,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Mobile bottom tab navigation (< md) */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-white/[0.08] bg-[#0c0c0f]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+        className="md:hidden fixed -bottom-1 inset-x-0 z-40 border-t border-white/[0.08] bg-[#0c0c0f] pb-[calc(env(safe-area-inset-bottom)+4px)]"
       >
         <div className="grid grid-cols-6">
           {NAV_ROUTES.map((route) => {
