@@ -269,4 +269,23 @@ describe("WCA timer state machine", () => {
     expect(onComplete).toHaveBeenCalledTimes(1);
     expect(onComplete.mock.calls[0][0].timeMs).toBeGreaterThanOrEqual(900);
   });
+
+  it("prevents default page scrolling on repeated Space keydown events while holding", () => {
+    const onComplete = vi.fn();
+    renderHook(() =>
+      useTimerMachine({ holdMs: 300, inspectionEnabled: false, onComplete })
+    );
+
+    const repeatEv = new KeyboardEvent("keydown", {
+      code: "Space",
+      key: " ",
+      repeat: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      window.dispatchEvent(repeatEv);
+    });
+    expect(repeatEv.defaultPrevented).toBe(true);
+  });
 });

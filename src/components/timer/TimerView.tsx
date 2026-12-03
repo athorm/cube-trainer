@@ -207,10 +207,14 @@ export function TimerView() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col px-4 py-4 sm:px-6 md:px-8 md:py-6 gap-5 md:gap-6 max-w-[1200px] mx-auto">
+    <div
+      className={`flex flex-col px-4 py-4 sm:px-6 lg:px-7 lg:py-3.5 gap-4 lg:gap-3.5 max-w-[1200px] mx-auto ${
+        liveGuideEnabled ? "min-h-screen" : "min-h-screen lg:h-screen lg:overflow-hidden"
+      }`}
+    >
       {/* Top bar: session controls & scramble */}
       <header
-        className={`space-y-3 md:space-y-4 transition-opacity duration-150 ${
+        className={`space-y-2.5 lg:space-y-2.5 transition-opacity duration-150 ${
           isRunning ? "opacity-10 pointer-events-none" : "opacity-100"
         }`}
       >
@@ -283,7 +287,7 @@ export function TimerView() {
           </div>
         </div>
 
-        <div className="surface-inset rounded-xl px-4 py-3 md:px-5 md:py-3.5 text-center">
+        <div className="surface-inset rounded-xl px-4 py-2.5 lg:px-5 lg:py-2.5 text-center">
           <p
             data-testid="scramble-display"
             className="font-mono text-base sm:text-lg md:text-xl tracking-wide text-zinc-100 select-all break-words"
@@ -323,8 +327,8 @@ export function TimerView() {
         }}
         className={`relative z-20 flex-1 flex flex-col items-center justify-center select-none touch-pan-y cursor-pointer ${
           liveGuideEnabled
-            ? "py-3 md:py-5 min-h-[120px] md:min-h-[180px]"
-            : "py-8 md:py-6 min-h-[200px]"
+            ? "py-3 md:py-4 min-h-[120px] md:min-h-[150px]"
+            : "py-6 lg:py-2 min-h-[180px] lg:min-h-0"
         }`}
       >
         <div
@@ -335,7 +339,7 @@ export function TimerView() {
         </div>
 
         <div
-          className={`mt-5 h-9 flex items-center gap-2 transition-opacity duration-150 ${
+          className={`mt-4 lg:mt-3.5 h-9 flex items-center gap-2 transition-opacity duration-150 ${
             isRunning || isInspecting
               ? "opacity-0 pointer-events-none"
               : "opacity-100"
@@ -433,7 +437,7 @@ export function TimerView() {
             <SolveList solves={solves} />
           </div>
 
-          <SurfaceCard className="w-[88%] sm:w-[75%] shrink-0 snap-center lg:w-auto lg:shrink lg:col-span-4 p-4 flex flex-col justify-between h-[270px] lg:h-[310px]">
+          <SurfaceCard className="w-[88%] sm:w-[75%] shrink-0 snap-center lg:w-auto lg:shrink lg:col-span-4 p-4 flex flex-col justify-between h-[265px] lg:h-[245px] xl:h-[275px]">
             <div className="flex items-center justify-between">
               <h2 className="text-xs font-medium text-zinc-300">Session stats</h2>
               <span className="font-mono text-xs text-zinc-500 tabular-nums">
@@ -490,7 +494,7 @@ export function TimerView() {
             </table>
           </SurfaceCard>
 
-          <SurfaceCard className="w-[88%] sm:w-[75%] shrink-0 snap-center lg:w-auto lg:shrink lg:col-span-4 p-4 flex flex-col justify-between h-[270px] lg:h-[310px]">
+          <SurfaceCard className="w-[88%] sm:w-[75%] shrink-0 snap-center lg:w-auto lg:shrink lg:col-span-4 p-4 flex flex-col justify-between h-[265px] lg:h-[245px] xl:h-[275px]">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-xs font-medium text-zinc-300">Preview</h2>
               <SegmentedControl<ScramblePreviewMode>

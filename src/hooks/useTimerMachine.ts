@@ -248,8 +248,14 @@ export function useTimerMachine({
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      // Prevent browser page-scroll on Space even for OS key-repeat events while holding
+      if (e.code === "Space" && !isEditableTarget(e.target)) {
+        e.preventDefault();
+      }
+
+      if (e.repeat) return;
 
       const current = phaseRef.current;
 
@@ -270,7 +276,6 @@ export function useTimerMachine({
       if (e.code !== "Space") return;
       if (isEditableTarget(e.target)) return;
 
-      e.preventDefault();
       pressDown();
     };
 
