@@ -235,6 +235,17 @@ test.describe("CubeLens Phases 0-1 smoke suite", () => {
 
     await expect(page.getByTestId("stat-current-single")).not.toHaveText("—");
 
+    // Bottom cards rail scrolls horizontally on mobile without overflowing the page
+    const cardsRail = page.getByTestId("timer-cards-rail");
+    const isRailScrollable = await cardsRail.evaluate(
+      (el) => el.scrollWidth > el.clientWidth + 20
+    );
+    expect(isRailScrollable).toBe(true);
+    const homeOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth
+    );
+    expect(homeOverflow).toBeLessThanOrEqual(1);
+
     // Verify all 6 routes fit cleanly within 390px mobile viewport without horizontal overflow
     for (const tabName of ["Scanner", "Trainer", "Library", "Stats", "Settings", "Timer"]) {
       await mobileNav.getByRole("link", { name: tabName, exact: true }).click();

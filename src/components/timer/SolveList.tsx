@@ -9,9 +9,10 @@ import type { Penalty, Solve } from "@/types/cube";
 
 interface SolveListProps {
   solves: Solve[];
+  className?: string;
 }
 
-export function SolveList({ solves }: SolveListProps) {
+export function SolveList({ solves, className = "" }: SolveListProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -29,7 +30,7 @@ export function SolveList({ solves }: SolveListProps) {
   }
 
   return (
-    <SurfaceCard className="flex flex-col h-[310px]">
+    <SurfaceCard className={`flex flex-col h-[270px] lg:h-[310px] ${className}`}>
       <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/[0.07]">
         <h2 className="text-xs font-medium text-zinc-300">Solves</h2>
         <span className="font-mono text-xs text-zinc-500 tabular-nums">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Check, Copy, Eye, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
@@ -70,6 +70,8 @@ export function TimerView() {
   const [scrambleVerified, setScrambleVerified] = useState(false);
   const [liveGuideEnabled, setLiveGuideEnabled] = useState(false);
   const [guideResetKey, setGuideResetKey] = useState(0);
+  const [activeMobileCard, setActiveMobileCard] = useState(0);
+  const cardsRailRef = useRef<HTMLDivElement | null>(null);
 
   const sessions =
     useLiveQuery(() => db.sessions.orderBy("createdAt").toArray(), []) ??
@@ -383,101 +385,155 @@ export function TimerView() {
         )}
       </section>
 
-      {/* Bottom workspace: Solves list, Session stats, Scramble preview */}
+      {/* Bottom workspace: Horizontally swipeable cards on mobile, 3-column grid on desktop */}
       <section
-        className={`grid grid-cols-1 lg:grid-cols-12 gap-4 transition-opacity duration-150 ${
+        className={`space-y-2.5 transition-opacity duration-150 ${
           isRunning ? "opacity-10 pointer-events-none" : "opacity-100"
         }`}
       >
-        <div className="lg:col-span-4">
-          <SolveList solves={solves} />
+        <div
+          ref={cardsRailRef}
+          data-testid="timer-cards-rail"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            const children = Array.from(el.children) as HTMLElement[];
+            if (children.length === 0) return;
+            const center = el.scrollLeft + el.clientWidth / 2;
+            let closestIdx = 0;
+            let bestDist = Infinity;
+            children.forEach((child, idx) => {
+              const childCenter = child.offsetLeft + child.offsetWidth / 2;
+              const dist = Math.abs(childCenter - center);
+              if (dist < bestDist) {
+                bestDist = dist;
+                closestIdx = idx;
+              }
+            });
+            setActiveMobileCard(closestIdx);
+          }}
+          className="relative flex flex-nowrap overflow-x-auto snap-x snap-mandatory gap-3 no-scrollbar lg:grid lg:grid-cols-12 lg:gap-4 lg:overflow-visible"
+        >
+          <div className="w-[88%] sm:w-[75%] shrink-0 snap-center lg:w-auto lg:shrink lg:col-span-4">
+            <SolveList solves={solves} />
+          </div>
+
+          <SurfaceCard className="w-[88%] sm:w-[75%] shrink-0 snap-center lg:w-auto lg:shrink lg:col-span-4 p-4 flex flex-col justify-between h-[270px] lg:h-[310px]">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-medium text-zinc-300">Session stats</h2>
+              <span className="font-mono text-xs text-zinc-500 tabular-nums">
+                Mean {formatTimeMs(stats.mean)}
+              </span>
+            </div>
+
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-zinc-500 border-b border-white/[0.07]">
+                  <th className="py-1.5 text-left font-normal">Metric</th>
+                  <th className="py-1.5 text-right font-normal">Current</th>
+                  <th className="py-1.5 text-right font-normal">Best</th>
+                </tr>
+              </thead>
+              <tbody className="font-mono tabular-nums divide-y divide-white/[0.05]">
+                <tr>
+                  <td className="py-2 font-sans text-zinc-400">Single</td>
+                  <td className="py-2 text-right text-zinc-100" data-testid="stat-current-single">
+                    {formatTimeMs(stats.currentSingle)}
+                  </td>
+                  <td className="py-2 text-right text-emerald-400" data-testid="stat-best-single">
+                    {formatTimeMs(stats.bestSingle)}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-2 font-sans text-zinc-400">mo3</td>
+                  <td className="py-2 text-right text-zinc-100">
+                    {formatTimeMs(stats.currentMo3)}
+                  </td>
+                  <td className="py-2 text-right text-zinc-300">
+                    {formatTimeMs(stats.bestMo3)}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-2 font-sans text-zinc-400">ao5</td>
+                  <td className="py-2 text-right text-zinc-100">
+                    {formatTimeMs(stats.currentAo5)}
+                  </td>
+                  <td className="py-2 text-right text-zinc-300">
+                    {formatTimeMs(stats.bestAo5)}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-2 font-sans text-zinc-400">ao12</td>
+                  <td className="py-2 text-right text-zinc-100">
+                    {formatTimeMs(stats.currentAo12)}
+                  </td>
+                  <td className="py-2 text-right text-zinc-300">
+                    {formatTimeMs(stats.bestAo12)}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </SurfaceCard>
+
+          <SurfaceCard className="w-[88%] sm:w-[75%] shrink-0 snap-center lg:w-auto lg:shrink lg:col-span-4 p-4 flex flex-col justify-between h-[270px] lg:h-[310px]">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xs font-medium text-zinc-300">Preview</h2>
+              <SegmentedControl<ScramblePreviewMode>
+                ariaLabel="Scramble preview mode"
+                value={scramblePreviewMode}
+                onChange={setScramblePreviewMode}
+                options={[
+                  { value: "2d", label: "2D" },
+                  { value: "3d", label: "3D" },
+                  { value: "hidden", label: "Hide" },
+                ]}
+              />
+            </div>
+
+            <div className="flex-1 mt-3 flex items-center justify-center min-h-0">
+              {scramblePreviewMode === "hidden" ? (
+                <span className="text-xs text-zinc-500">Preview hidden</span>
+              ) : (
+                <TwistyPlayer
+                  setupAlg={scramble}
+                  visualization={scramblePreviewMode === "3d" ? "3D" : "2D"}
+                  controlPanel="none"
+                  className="w-full h-full"
+                />
+              )}
+            </div>
+          </SurfaceCard>
         </div>
 
-        <SurfaceCard className="lg:col-span-4 p-4 flex flex-col justify-between h-[310px]">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-medium text-zinc-300">Session stats</h2>
-            <span className="font-mono text-xs text-zinc-500 tabular-nums">
-              Mean {formatTimeMs(stats.mean)}
-            </span>
-          </div>
-
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="text-zinc-500 border-b border-white/[0.07]">
-                <th className="py-1.5 text-left font-normal">Metric</th>
-                <th className="py-1.5 text-right font-normal">Current</th>
-                <th className="py-1.5 text-right font-normal">Best</th>
-              </tr>
-            </thead>
-            <tbody className="font-mono tabular-nums divide-y divide-white/[0.05]">
-              <tr>
-                <td className="py-2 font-sans text-zinc-400">Single</td>
-                <td className="py-2 text-right text-zinc-100" data-testid="stat-current-single">
-                  {formatTimeMs(stats.currentSingle)}
-                </td>
-                <td className="py-2 text-right text-emerald-400" data-testid="stat-best-single">
-                  {formatTimeMs(stats.bestSingle)}
-                </td>
-              </tr>
-              <tr>
-                <td className="py-2 font-sans text-zinc-400">mo3</td>
-                <td className="py-2 text-right text-zinc-100">
-                  {formatTimeMs(stats.currentMo3)}
-                </td>
-                <td className="py-2 text-right text-zinc-300">
-                  {formatTimeMs(stats.bestMo3)}
-                </td>
-              </tr>
-              <tr>
-                <td className="py-2 font-sans text-zinc-400">ao5</td>
-                <td className="py-2 text-right text-zinc-100">
-                  {formatTimeMs(stats.currentAo5)}
-                </td>
-                <td className="py-2 text-right text-zinc-300">
-                  {formatTimeMs(stats.bestAo5)}
-                </td>
-              </tr>
-              <tr>
-                <td className="py-2 font-sans text-zinc-400">ao12</td>
-                <td className="py-2 text-right text-zinc-100">
-                  {formatTimeMs(stats.currentAo12)}
-                </td>
-                <td className="py-2 text-right text-zinc-300">
-                  {formatTimeMs(stats.bestAo12)}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </SurfaceCard>
-
-        <SurfaceCard className="lg:col-span-4 p-4 flex flex-col justify-between h-[310px]">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-xs font-medium text-zinc-300">Preview</h2>
-            <SegmentedControl<ScramblePreviewMode>
-              ariaLabel="Scramble preview mode"
-              value={scramblePreviewMode}
-              onChange={setScramblePreviewMode}
-              options={[
-                { value: "2d", label: "2D" },
-                { value: "3d", label: "3D" },
-                { value: "hidden", label: "Hide" },
-              ]}
-            />
-          </div>
-
-          <div className="flex-1 mt-3 flex items-center justify-center min-h-0">
-            {scramblePreviewMode === "hidden" ? (
-              <span className="text-xs text-zinc-500">Preview hidden</span>
-            ) : (
-              <TwistyPlayer
-                setupAlg={scramble}
-                visualization={scramblePreviewMode === "3d" ? "3D" : "2D"}
-                controlPanel="none"
-                className="w-full h-full"
-              />
-            )}
-          </div>
-        </SurfaceCard>
+        {/* Mobile quick-jump pills / swipe indicator */}
+        <div
+          aria-label="Timer panels"
+          className="flex lg:hidden items-center justify-center gap-1.5"
+        >
+          {(["Solves", "Stats", "Preview"] as const).map((label, idx) => (
+            <button
+              key={label}
+              type="button"
+              onClick={(e) => {
+                const rail = cardsRailRef.current;
+                const child = rail?.children[idx] as HTMLElement | undefined;
+                if (rail && child) {
+                  const targetLeft =
+                    child.offsetLeft - (rail.clientWidth - child.offsetWidth) / 2;
+                  rail.scrollTo({ left: Math.max(0, targetLeft), behavior: "smooth" });
+                  setActiveMobileCard(idx);
+                }
+                e.currentTarget.blur();
+              }}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
+                activeMobileCard === idx
+                  ? "bg-white/[0.12] text-zinc-100 border border-white/15"
+                  : "text-zinc-500 border border-transparent hover:text-zinc-300"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </section>
 
       {verifyOpen && (

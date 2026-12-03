@@ -52,6 +52,15 @@ body {
   background-color: rgba(255, 255, 255, 0.24);
 }
 
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* Tactile Shipbits-inspired dark surface with subtle top-edge light catch */
 .surface-card {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.032) 0%, rgba(255, 255, 255, 0.01) 100%),
