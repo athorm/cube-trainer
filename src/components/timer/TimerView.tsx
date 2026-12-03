@@ -72,6 +72,7 @@ export function TimerView() {
   const [guideResetKey, setGuideResetKey] = useState(0);
   const [activeMobileCard, setActiveMobileCard] = useState(0);
   const cardsRailRef = useRef<HTMLDivElement | null>(null);
+  const pointerStartRef = useRef<{ id: number; x: number; y: number } | null>(null);
 
   const sessions =
     useLiveQuery(() => db.sessions.orderBy("createdAt").toArray(), []) ??
@@ -292,27 +293,37 @@ export function TimerView() {
         </div>
       </header>
 
-      {/* Center timer stage — supports Spacebar AND touch-hold on mobile/tablets */}
+      {/* Center timer stage — supports Spacebar AND scroll-safe touch-hold on mobile/tablets */}
       <section
         data-testid="timer-touch-zone"
         onPointerDown={(e) => {
           if (e.pointerType === "mouse" && e.button !== 0) return;
           if (isInteractiveTouchTarget(e.target)) return;
-          try {
-            e.currentTarget.setPointerCapture(e.pointerId);
-          } catch {
-            // Ignore synthetic pointer events in tests
-          }
+          pointerStartRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
           timer.pressDown();
+        }}
+        onPointerMove={(e) => {
+          const start = pointerStartRef.current;
+          if (!start || start.id !== e.pointerId) return;
+          if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) {
+            pointerStartRef.current = null;
+            timer.cancelHold();
+          }
         }}
         onPointerUp={(e) => {
           if (isInteractiveTouchTarget(e.target)) return;
+          const start = pointerStartRef.current;
+          if (!start || start.id !== e.pointerId) return;
+          pointerStartRef.current = null;
           timer.pressUp();
         }}
-        onPointerCancel={() => timer.cancelHold()}
-        className={`relative z-20 flex-1 flex flex-col items-center justify-center select-none touch-none cursor-pointer ${
+        onPointerCancel={() => {
+          pointerStartRef.current = null;
+          timer.cancelHold();
+        }}
+        className={`relative z-20 flex-1 flex flex-col items-center justify-center select-none touch-pan-y cursor-pointer ${
           liveGuideEnabled
-            ? "py-3 md:py-5 min-h-[140px] md:min-h-[200px]"
+            ? "py-3 md:py-5 min-h-[120px] md:min-h-[180px]"
             : "py-8 md:py-6 min-h-[200px]"
         }`}
       >
@@ -377,17 +388,18 @@ export function TimerView() {
             </span>
           )}
         </div>
-
-        {liveGuideEnabled && (
-          <div className="mt-5 w-full flex justify-center select-text">
-            <LiveAlgGuidePanel
-              active={liveGuideEnabled}
-              paused={verifyOpen}
-              resetKey={guideResetKey}
-            />
-          </div>
-        )}
       </section>
+
+      {/* Live Guide lives outside timer-touch-zone so vertical page scrolling is always native */}
+      {liveGuideEnabled && (
+        <div className="relative z-20 w-full flex justify-center">
+          <LiveAlgGuidePanel
+            active={liveGuideEnabled}
+            paused={verifyOpen}
+            resetKey={guideResetKey}
+          />
+        </div>
+      )}
 
       {/* Bottom workspace: Horizontally swipeable cards on mobile, 3-column grid on desktop */}
       <section

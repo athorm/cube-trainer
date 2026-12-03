@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Eye, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { CaseDiagramSvg } from "@/components/cube/CaseDiagramSvg";
@@ -42,6 +42,7 @@ export function TrainerView() {
   const [revealed, setRevealed] = useState(false);
   const [lastDrillMs, setLastDrillMs] = useState<number | null>(null);
   const [drillHistory, setDrillHistory] = useState<DrillRecord[]>([]);
+  const pointerStartRef = useRef<{ id: number; x: number; y: number } | null>(null);
 
   const prefsList = useLiveQuery(() => db.algPrefs.toArray(), []) ?? EMPTY_PREFS;
   const prefById = useMemo(
@@ -316,12 +317,20 @@ export function TrainerView() {
                     ) {
                       return;
                     }
-                    try {
-                      e.currentTarget.setPointerCapture(e.pointerId);
-                    } catch {
-                      // Ignore synthetic pointer events
-                    }
+                    pointerStartRef.current = {
+                      id: e.pointerId,
+                      x: e.clientX,
+                      y: e.clientY,
+                    };
                     timer.pressDown();
+                  }}
+                  onPointerMove={(e) => {
+                    const start = pointerStartRef.current;
+                    if (!start || start.id !== e.pointerId) return;
+                    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) {
+                      pointerStartRef.current = null;
+                      timer.cancelHold();
+                    }
                   }}
                   onPointerUp={(e) => {
                     if (
@@ -330,10 +339,16 @@ export function TrainerView() {
                     ) {
                       return;
                     }
+                    const start = pointerStartRef.current;
+                    if (!start || start.id !== e.pointerId) return;
+                    pointerStartRef.current = null;
                     timer.pressUp();
                   }}
-                  onPointerCancel={() => timer.cancelHold()}
-                  className="py-4 flex flex-col items-center gap-4 select-none touch-none cursor-pointer"
+                  onPointerCancel={() => {
+                    pointerStartRef.current = null;
+                    timer.cancelHold();
+                  }}
+                  className="py-4 flex flex-col items-center gap-4 select-none touch-pan-y cursor-pointer"
                 >
                   <div
                     className={`font-mono text-5xl sm:text-6xl font-semibold tabular-nums tracking-tight ${digitColor}`}
