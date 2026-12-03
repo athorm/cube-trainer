@@ -13,17 +13,19 @@ import {
 } from "@/components/ui/primitives";
 import { useWebcam } from "@/hooks/useWebcam";
 import { isCube3DInteracting } from "@/lib/cube/cube3dActivity";
-import { invertMoves, isValidAlg } from "@/lib/cube/engine";
+import { isValidAlg } from "@/lib/cube/engine";
 import { db } from "@/lib/db";
 import { drawCoverFrame } from "@/lib/vision/canvas";
 import type { CubeColorName } from "@/lib/vision/color";
 import {
+  buildCameraMatched3DPlayback,
   canAdvanceAutoStage,
   classifyAutoStage,
   decodeObservationToPartialZ2,
   insideImage,
   matchAutoLastLayer,
   type AutoGuideStage,
+  type PartialCubeZ2,
   type Point,
   type SideFace,
 } from "@/lib/vision/onnxCube";
@@ -54,13 +56,6 @@ const FRONT_COLOR_NAME: Record<SideFace, string> = {
   L: "Red",
 };
 
-const FRONT_Y_SETUP: Record<SideFace, string> = {
-  F: "",
-  R: "y",
-  B: "y2",
-  L: "y'",
-};
-
 function formatTopTurnInstruction(preAuf: PreAuf, frontFace: SideFace): string {
   const front = FRONT_COLOR_NAME[frontFace];
   switch (preAuf) {
@@ -80,6 +75,7 @@ interface LockedAutoMatch {
   guideStage: AutoGuideStage;
   frontFace: SideFace;
   match: ScannedMatch;
+  observedPartial: PartialCubeZ2;
 }
 
 interface LiveAlgGuidePanelProps {
@@ -301,6 +297,7 @@ export function LiveAlgGuidePanel({
                         guideStage: nextGuideStage,
                         frontFace: obs.frontFace ?? "F",
                         match: auto.match,
+                        observedPartial: [...obs.partial],
                       });
                       setStatusNote(null);
                       setLockProgress(0);
@@ -405,8 +402,6 @@ export function LiveAlgGuidePanel({
     };
   }, [flipHorizontal, lookMode, modelState, shouldRunCamera, videoRef, webcamStatus]);
 
-  if (!active) return null;
-
   const pref = locked ? prefById.get(locked.match.algCase.id) : undefined;
   const hasCustomAlg = Boolean(pref?.customAlg && isValidAlg(pref.customAlg));
   const activeAlg = locked
@@ -415,9 +410,19 @@ export function LiveAlgGuidePanel({
       : locked.match.algCase.algs[pref?.preferredAlgIndex ?? 0] ??
         locked.match.algCase.algs[0]
     : "";
-  const setupWithFront = locked
-    ? `${FRONT_Y_SETUP[locked.frontFace]} ${invertMoves(activeAlg)}`.trim()
-    : "";
+  const playback3D = useMemo(() => {
+    if (!locked) return { setupAlg: "", playAlg: "", postAuf: "" as PreAuf };
+    return buildCameraMatched3DPlayback({
+      frontFace: locked.frontFace,
+      activeAlg,
+      preAuf: locked.match.preAuf,
+      caseSet: locked.match.algCase.set,
+      observedPartial: locked.observedPartial,
+      hasCustomAlg,
+    });
+  }, [activeAlg, hasCustomAlg, locked]);
+
+  if (!active) return null;
 
   return (
     <SurfaceCard
@@ -740,8 +745,8 @@ export function LiveAlgGuidePanel({
           <div className="w-full h-[245px] md:h-[290px] surface-inset rounded-xl p-2 flex items-center justify-center">
             {locked ? (
               <TwistyPlayer
-                alg={activeAlg}
-                setupAlg={setupWithFront}
+                alg={playback3D.playAlg}
+                setupAlg={playback3D.setupAlg}
                 visualization="3D"
                 controlPanel="bottom-row"
                 cfopYellowTop

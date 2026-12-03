@@ -10,6 +10,7 @@ import {
 } from "@/lib/cube/engine";
 import { CubeAccumulator } from "@/lib/vision/accumulator";
 import {
+  buildCameraMatched3DPlayback,
   canAdvanceAutoStage,
   CELLS,
   classifyAutoStage,
@@ -402,5 +403,105 @@ describe("ONNX 24-orientation decoder and partial-cube OLL/PLL matcher", () => {
     expect(canAdvanceAutoStage("PLL", "OLL")).toBe(false);
     expect(canAdvanceAutoStage("PLL", "PLL")).toBe(false);
     expect(canAdvanceAutoStage("PLL", "SOLVED")).toBe(true);
+  });
+
+  it("replicates the exact camera front face, pre-AUF, and top-layer colors onto the 3D model while keeping the same alg", () => {
+    const tPerm = PLL_CASES.find((c) => c.id === "pll-t")!;
+    const sune = getAlgCasesBySet("OLL", "full").find((c) => c.id === "oll-27")!;
+    const FACE_TO_NAME = {
+      U: "white",
+      D: "yellow",
+      F: "green",
+      B: "blue",
+      R: "red",
+      L: "orange",
+    } as const;
+    const SIDE_COLOR: Record<SideFace, string> = {
+      F: "green",
+      R: "orange",
+      B: "blue",
+      L: "red",
+    };
+
+    // Group Yellow-corner hypotheses by exposed frontFace
+    const solvedWca = getStateFromMoves("");
+    const hypForSide = (side: SideFace) =>
+      YELLOW_CORNER_HYPOTHESES.find(
+        (h) =>
+          decodeObservationToPartialZ2(simulateReaderProbs(solvedWca, h), ALL_INSIDE)
+            ?.frontFace === side
+      )!;
+
+    // 1. PLL (T-Perm) on Red front ("L"), with non-zero pre-AUF ("U'") AND post-AUF ("U")
+    const pllHold = getStateFromMoves(
+      `z2 y' ${invertMoves("U")} ${invertMoves(`U' ${tPerm.algs[0]}`)}`
+    );
+    const pllWca = alignCentersToHome(applyMoves(pllHold, "z2"), "F");
+    const pllObs = decodeObservationToPartialZ2(
+      simulateReaderProbs(pllWca, hypForSide("L")),
+      ALL_INSIDE
+    )!;
+    expect(pllObs.frontFace).toBe("L");
+    const pllAuto = matchAutoLastLayer(pllObs.partial, "full", pllObs.frontFace);
+    expect(pllAuto.status).toBe("matched");
+    if (pllAuto.status === "matched") {
+      expect(pllAuto.match.algCase.id).toBe("pll-t");
+      const playback = buildCameraMatched3DPlayback({
+        frontFace: pllObs.frontFace!,
+        activeAlg: tPerm.algs[0],
+        preAuf: pllAuto.match.preAuf,
+        caseSet: "PLL",
+        observedPartial: pllObs.partial,
+      });
+      const start3D = getStateFromMoves(`z2 ${playback.setupAlg}`.trim());
+      // Exact front center (Red) and top center (Yellow)
+      expect(FACE_TO_NAME[start3D[22]]).toBe(SIDE_COLOR.L);
+      expect(FACE_TO_NAME[start3D[4]]).toBe("yellow");
+      // Exact sticker-for-sticker match on visible U0..8, F0..2, R0..2 against physical cube!
+      for (const idx of [0, 1, 2, 3, 4, 5, 6, 7, 8, 18, 19, 20, 9, 10, 11]) {
+        expect(start3D[idx]).toBe(pllHold[idx]);
+      }
+      // Playing playback.playAlg solves the 3D cube completely!
+      const end3D = applyMoves(start3D, playback.playAlg);
+      for (let f = 0; f < 6; f++) {
+        const ctr = end3D[f * 9 + 4];
+        for (let k = 0; k < 9; k++) {
+          expect(end3D[f * 9 + k]).toBe(ctr);
+        }
+      }
+    }
+
+    // 2. OLL (Sune) on Blue front ("B") with pre-AUF ("U2") and non-zero U-layer side colors
+    const ollHold = getStateFromMoves(
+      `z2 y2 ${invertMoves("U'")} ${invertMoves(`U2 ${sune.algs[0]}`)}`
+    );
+    const ollWca = alignCentersToHome(applyMoves(ollHold, "z2"), "F");
+    const ollObs = decodeObservationToPartialZ2(
+      simulateReaderProbs(ollWca, hypForSide("B")),
+      ALL_INSIDE
+    )!;
+    expect(ollObs.frontFace).toBe("B");
+    const ollAuto = matchAutoLastLayer(ollObs.partial, "full", ollObs.frontFace);
+    expect(ollAuto.status).toBe("matched");
+    if (ollAuto.status === "matched") {
+      expect(ollAuto.match.algCase.id).toBe("oll-27");
+      const playback = buildCameraMatched3DPlayback({
+        frontFace: ollObs.frontFace!,
+        activeAlg: sune.algs[0],
+        preAuf: ollAuto.match.preAuf,
+        caseSet: "OLL",
+        observedPartial: ollObs.partial,
+      });
+      const start3D = getStateFromMoves(`z2 ${playback.setupAlg}`.trim());
+      expect(FACE_TO_NAME[start3D[22]]).toBe(SIDE_COLOR.B);
+      for (const idx of [0, 1, 2, 3, 4, 5, 6, 7, 8, 18, 19, 20, 9, 10, 11]) {
+        expect(start3D[idx]).toBe(ollHold[idx]);
+      }
+      // Playing playback.playAlg solves OLL (all U stickers Yellow)
+      const end3D = applyMoves(start3D, playback.playAlg);
+      for (let i = 0; i < 9; i++) {
+        expect(end3D[i]).toBe(end3D[4]);
+      }
+    }
   });
 });

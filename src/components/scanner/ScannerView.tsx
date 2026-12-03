@@ -21,12 +21,13 @@ import {
 } from "@/components/ui/primitives";
 import { useWebcam } from "@/hooks/useWebcam";
 import { isCube3DInteracting } from "@/lib/cube/cube3dActivity";
-import { invertMoves, isValidAlg } from "@/lib/cube/engine";
+import { isValidAlg } from "@/lib/cube/engine";
 import { db, upsertAlgPref } from "@/lib/db";
 import { CubeAccumulator } from "@/lib/vision/accumulator";
 import { drawCoverFrame } from "@/lib/vision/canvas";
 import type { CubeColorName } from "@/lib/vision/color";
 import {
+  buildCameraMatched3DPlayback,
   canAdvanceAutoStage,
   classifyAutoStage,
   decodeObservationToPartialZ2,
@@ -77,13 +78,6 @@ const FRONT_COLOR_NAME: Record<SideFace, string> = {
   L: "Red",
 };
 
-const FRONT_Y_SETUP: Record<SideFace, string> = {
-  F: "",
-  R: "y",
-  B: "y2",
-  L: "y'",
-};
-
 function formatTopTurnInstruction(preAuf: PreAuf, frontFace: SideFace): string {
   const front = FRONT_COLOR_NAME[frontFace];
   switch (preAuf) {
@@ -125,6 +119,7 @@ function isPllRowsSolved(
 interface LockedScan {
   match: ScannedMatch;
   frontFace: SideFace;
+  observedPartial: PartialCubeZ2;
 }
 
 export function ScannerView() {
@@ -332,6 +327,7 @@ export function ScannerView() {
                           {
                             match: previewF2l.match,
                             frontFace: previewObs.frontFace,
+                            observedPartial: [...previewObs.partial],
                           },
                           `Detected ${previewF2l.match.algCase.name} (${SLOT_COLOR_LABEL[previewObs.frontFace]} slot) — lower cube or rotate to next slot.`
                         );
@@ -414,6 +410,7 @@ export function ScannerView() {
                               {
                                 match: f2lRes.match,
                                 frontFace: targetSlot,
+                                observedPartial: [...stateZ2],
                               },
                               `Detected ${f2lRes.match.algCase.name} (${SLOT_COLOR_LABEL[targetSlot]} slot) — lower cube or rotate to next slot.`
                             );
@@ -494,6 +491,7 @@ export function ScannerView() {
                               {
                                 match: auto.match,
                                 frontFace: obs.frontFace ?? "F",
+                                observedPartial: [...obs.partial],
                               },
                               `Detected ${auto.stage}: ${auto.match.algCase.name}`
                             );
@@ -513,6 +511,7 @@ export function ScannerView() {
                               {
                                 match: auto.match,
                                 frontFace: obs.frontFace ?? "F",
+                                observedPartial: [...obs.partial],
                               },
                               `Detected ${auto.stage}: ${auto.match.algCase.name}`
                             );
@@ -600,7 +599,11 @@ export function ScannerView() {
                       if (stab.locked && match) {
                         lockCase(
                           key,
-                          { match, frontFace: obs.frontFace },
+                          {
+                            match,
+                            frontFace: obs.frontFace,
+                            observedPartial: [...obs.partial],
+                          },
                           `Detected ${match.algCase.name}`
                         );
                       } else if (
@@ -673,6 +676,7 @@ export function ScannerView() {
                             {
                               match,
                               frontFace: obs.frontFace ?? "F",
+                              observedPartial: [...obs.partial],
                             },
                             `Detected ${match.algCase.name}`
                           );
@@ -753,9 +757,17 @@ export function ScannerView() {
       : matched.algCase.algs[matchedPref?.preferredAlgIndex ?? 0] ??
         matched.algCase.algs[0]
     : "";
-  const setupWithFront = matched
-    ? `${FRONT_Y_SETUP[matchedFrontFace]} ${invertMoves(activeAlg)}`.trim()
-    : "";
+  const playback3D = useMemo(() => {
+    if (!matched) return { setupAlg: "", playAlg: "", postAuf: "" as PreAuf };
+    return buildCameraMatched3DPlayback({
+      frontFace: matchedFrontFace,
+      activeAlg,
+      preAuf: matched.preAuf,
+      caseSet: matched.algCase.set,
+      observedPartial: lockedScan?.observedPartial,
+      hasCustomAlg,
+    });
+  }, [activeAlg, hasCustomAlg, lockedScan?.observedPartial, matched, matchedFrontFace]);
   const learned: LearnedStatus = matchedPref?.learned ?? "new";
 
   async function updateLearned(status: LearnedStatus) {
@@ -985,8 +997,8 @@ export function ScannerView() {
 
                 <div className="h-[340px] surface-inset rounded-xl p-2.5">
                   <TwistyPlayer
-                    alg={activeAlg}
-                    setupAlg={setupWithFront}
+                    alg={playback3D.playAlg}
+                    setupAlg={playback3D.setupAlg}
                     visualization="3D"
                     controlPanel="bottom-row"
                     cfopYellowTop

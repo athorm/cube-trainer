@@ -1,7 +1,7 @@
 // Adapted from darshanvss/cubecheck (AGPL-3.0) geometry & 24-orientation hypothesis mapping
 // combined with CubeLens's CFOP z2 (Yellow-on-U) partial-cube OLL/PLL recognition.
 
-import { getStateFromMoves } from "@/lib/cube/engine";
+import { getStateFromMoves, invertMoves } from "@/lib/cube/engine";
 import type { CubeColorName } from "@/lib/vision/color";
 import {
   preAufFromOffset,
@@ -9,10 +9,11 @@ import {
   recognizeScannedOLL,
   recognizeScannedOLL1Corner,
   recognizeScannedPLL,
+  type PreAuf,
   type ScannedMatch,
   type ScannerMode,
 } from "@/lib/vision/recognize";
-import type { FaceColor } from "@/types/cube";
+import type { AlgSet, FaceColor } from "@/types/cube";
 
 export type Point = [number, number];
 export type SideFace = "F" | "R" | "B" | "L";
@@ -595,4 +596,157 @@ export function canAdvanceAutoStage(
   if (current === "EOLL") return next === "OLL" || next === "PLL";
   if (current === "OLL") return next === "PLL";
   return false;
+}
+
+const FACE_COLOR_TO_NAME: Record<FaceColor, CubeColorName> = {
+  U: "white",
+  D: "yellow",
+  F: "green",
+  B: "blue",
+  R: "red",
+  L: "orange",
+};
+
+const SIDE_FRONT_COLOR: Record<SideFace, CubeColorName> = {
+  F: "green",
+  R: "orange",
+  B: "blue",
+  L: "red",
+};
+
+const SIDE_Y_SETUP: Record<SideFace, string> = {
+  F: "",
+  R: "y",
+  B: "y2",
+  L: "y'",
+};
+
+const AUF_CANDIDATES: readonly PreAuf[] = ["", "U", "U2", "U'"];
+const Y_CANDIDATES: readonly string[] = ["", "y", "y2", "y'"];
+
+export interface CameraMatched3DPlayback {
+  setupAlg: string;
+  playAlg: string;
+  postAuf: PreAuf;
+}
+
+function rotateU9PartialCW(
+  u: readonly (CubeColorName | null)[],
+  times: number
+): (CubeColorName | null)[] {
+  let cur = [...u];
+  for (let t = 0; t < times; t++) {
+    cur = [cur[6], cur[3], cur[0], cur[7], cur[4], cur[1], cur[8], cur[5], cur[2]];
+  }
+  return cur;
+}
+
+/**
+ * Computes `setupAlg` (for `cfopYellowTop` TwistyPlayer) and `playAlg` so the 3D model
+ * at step 0 replicates the exact cube orientation, pre-AUF, and top-layer colors seen on camera,
+ * while playing the user's same algorithm (`preAuf` + `activeAlg` [+ final alignment for PLL]).
+ */
+export function buildCameraMatched3DPlayback(params: {
+  frontFace: SideFace;
+  activeAlg: string;
+  preAuf: PreAuf;
+  caseSet: AlgSet;
+  observedPartial?: PartialCubeZ2 | null;
+  hasCustomAlg?: boolean;
+}): CameraMatched3DPlayback {
+  const {
+    frontFace,
+    activeAlg,
+    preAuf,
+    caseSet,
+    observedPartial,
+    hasCustomAlg = false,
+  } = params;
+
+  const effectivePreAuf: PreAuf = hasCustomAlg ? "" : preAuf;
+  const coreAlg = effectivePreAuf ? `${effectivePreAuf} ${activeAlg}`.trim() : activeAlg.trim();
+  const invCore = coreAlg ? invertMoves(coreAlg) : "";
+
+  // Find which y-rotation places the user's scanned frontFace in front at step 0
+  // (also handles algorithms containing unbalanced y-rotations).
+  const targetFrontColor = SIDE_FRONT_COLOR[frontFace];
+  let ySetup = SIDE_Y_SETUP[frontFace];
+  for (const yCand of Y_CANDIDATES) {
+    const testSetup = [yCand, invCore].filter(Boolean).join(" ");
+    try {
+      const s = getStateFromMoves(`z2 ${testSetup}`.trim());
+      if (
+        FACE_COLOR_TO_NAME[s[22]] === targetFrontColor &&
+        FACE_COLOR_TO_NAME[s[4]] === "yellow"
+      ) {
+        ySetup = yCand;
+        break;
+      }
+    } catch {
+      // Fall back to canonical SIDE_Y_SETUP
+    }
+  }
+
+  let bestPostAuf: PreAuf = "";
+
+  // For OLL/PLL, pick the post-AUF (0/1/2/3) whose top-layer stickers best match
+  // the actual colors observed on camera so the 3D cube replicates what the user holds.
+  if (observedPartial && !hasCustomAlg && caseSet !== "F2L") {
+    const shift = SIDE_Y_SHIFT[frontFace];
+    const rotatedU = rotateU9PartialCW(observedPartial.slice(0, 9), shift);
+    const sideOrder: SideFace[] = ["F", "R", "B", "L"];
+    const rotatedSideIndices: Record<SideFace, readonly [number, number, number]> = {
+      F: SIDE_TOP_INDICES[sideOrder[shift % 4]],
+      R: SIDE_TOP_INDICES[sideOrder[(shift + 1) % 4]],
+      B: SIDE_TOP_INDICES[sideOrder[(shift + 2) % 4]],
+      L: SIDE_TOP_INDICES[sideOrder[(shift + 3) % 4]],
+    };
+
+    const targetSideTop: Array<[number, CubeColorName | null]> = [
+      [18, observedPartial[rotatedSideIndices.F[0]]],
+      [19, observedPartial[rotatedSideIndices.F[1]]],
+      [20, observedPartial[rotatedSideIndices.F[2]]],
+      [9, observedPartial[rotatedSideIndices.R[0]]],
+      [10, observedPartial[rotatedSideIndices.R[1]]],
+      [11, observedPartial[rotatedSideIndices.R[2]]],
+      [45, observedPartial[rotatedSideIndices.B[0]]],
+      [46, observedPartial[rotatedSideIndices.B[1]]],
+      [47, observedPartial[rotatedSideIndices.B[2]]],
+      [36, observedPartial[rotatedSideIndices.L[0]]],
+      [37, observedPartial[rotatedSideIndices.L[1]]],
+      [38, observedPartial[rotatedSideIndices.L[2]]],
+    ];
+
+    let bestScore = -1;
+    for (const postCand of AUF_CANDIDATES) {
+      const invPost = postCand ? invertMoves(postCand) : "";
+      const candSetup = [ySetup, invPost, invCore].filter(Boolean).join(" ");
+      try {
+        const s = getStateFromMoves(`z2 ${candSetup}`.trim());
+        let score = 0;
+        for (let i = 0; i < 9; i++) {
+          const obsC = rotatedU[i];
+          if (obsC && FACE_COLOR_TO_NAME[s[i]] === obsC) score += 1;
+        }
+        for (const [idx, obsC] of targetSideTop) {
+          if (obsC && FACE_COLOR_TO_NAME[s[idx]] === obsC) score += 1;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestPostAuf = postCand;
+        }
+      } catch {
+        // Ignore invalid custom alg candidate
+      }
+    }
+  }
+
+  const invBestPost = bestPostAuf ? invertMoves(bestPostAuf) : "";
+  const setupAlg = [ySetup, invBestPost, invCore].filter(Boolean).join(" ");
+  const playAlg =
+    caseSet === "PLL" && bestPostAuf
+      ? `${coreAlg} ${bestPostAuf}`.trim()
+      : coreAlg;
+
+  return { setupAlg, playAlg, postAuf: bestPostAuf };
 }
