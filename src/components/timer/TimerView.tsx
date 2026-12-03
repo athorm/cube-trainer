@@ -310,7 +310,11 @@ export function TimerView() {
           timer.pressUp();
         }}
         onPointerCancel={() => timer.cancelHold()}
-        className="flex-1 flex flex-col items-center justify-center py-8 md:py-6 min-h-[200px] select-none touch-none cursor-pointer"
+        className={`flex-1 flex flex-col items-center justify-center select-none touch-none cursor-pointer ${
+          liveGuideEnabled
+            ? "py-3 md:py-5 min-h-[140px] md:min-h-[200px]"
+            : "py-8 md:py-6 min-h-[200px]"
+        }`}
       >
         <div
           data-testid="timer-display"

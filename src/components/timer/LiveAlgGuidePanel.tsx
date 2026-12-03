@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Camera, FlipHorizontal2, Loader2, RotateCcw, SwitchCamera } from "lucide-react";
+import { Box, Camera, FlipHorizontal2, Loader2, RotateCcw, SwitchCamera } from "lucide-react";
 import { TwistyPlayer } from "@/components/cube/TwistyPlayer";
 import { DetectedCubeOverlaySvg } from "@/components/scanner/DetectedCubeOverlaySvg";
 import {
@@ -97,6 +97,7 @@ export function LiveAlgGuidePanel({
   } = webcam;
 
   const [flipHorizontal, setFlipHorizontal] = useState(false);
+  const [showMobile3d, setShowMobile3d] = useState(false);
   const [modelState, setModelState] = useState<"idle" | "loading" | "ready" | "error">(
     "idle"
   );
@@ -340,177 +341,263 @@ export function LiveAlgGuidePanel({
   return (
     <SurfaceCard
       data-testid="live-alg-guide"
-      className="anim-panel w-full max-w-5xl p-4 border-white/15 bg-[#111114]/95"
+      className="anim-panel w-full max-w-5xl p-3 md:p-4 border-white/15 bg-[#111114]/95"
     >
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
-        {/* Left: Larger live webcam feed */}
-        <div className="md:col-span-4 space-y-2">
-          <div className="relative w-full aspect-[4/3] overflow-hidden rounded-lg bg-[#09090b] border border-white/[0.08]">
-            <video
-              ref={webcam.videoRef}
-              playsInline
-              muted
-              className={`h-full w-full object-cover ${
-                flipHorizontal ? "scale-x-[-1]" : ""
-              } ${webcamStatus === "active" ? "opacity-100" : "opacity-0"}`}
-            />
-
-            {webcamStatus === "active" && (
-              <DetectedCubeOverlaySvg
-                width={FRAME_W}
-                height={FRAME_H}
-                corners={detectedCorners}
-                cellColors={detectedColors}
-                locked={Boolean(locked)}
-                lockProgress={lockProgress}
-                lockRequired={trackerRef.current.requiredFrames}
+      <div className="flex flex-col gap-3 md:grid md:grid-cols-12 md:gap-4 md:items-center">
+        {/* Mobile: compact side-by-side row (mini camera + alg); Desktop: contents into 12-col grid */}
+        <div className="flex items-start gap-3 md:contents">
+          {/* Left: Compact thumbnail on mobile, larger feed on desktop */}
+          <div className="w-[128px] sm:w-[156px] shrink-0 md:w-auto md:shrink md:col-span-4 space-y-2">
+            <div className="relative w-full aspect-[4/3] overflow-hidden rounded-lg bg-[#09090b] border border-white/[0.08]">
+              <video
+                ref={webcam.videoRef}
+                playsInline
+                muted
+                className={`h-full w-full object-cover ${
+                  flipHorizontal ? "scale-x-[-1]" : ""
+                } ${webcamStatus === "active" ? "opacity-100" : "opacity-0"}`}
               />
-            )}
 
-            {webcamStatus === "active" && modelState === "loading" && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/60 text-xs text-zinc-200">
-                <Loader2 className="h-5 w-5 animate-spin text-zinc-300" />
-                <span>Loading AI models...</span>
-              </div>
-            )}
+              {webcamStatus === "active" && (
+                <DetectedCubeOverlaySvg
+                  width={FRAME_W}
+                  height={FRAME_H}
+                  corners={detectedCorners}
+                  cellColors={detectedColors}
+                  locked={Boolean(locked)}
+                  lockProgress={lockProgress}
+                  lockRequired={trackerRef.current.requiredFrames}
+                />
+              )}
 
-            {webcamStatus !== "active" && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 p-4 text-center bg-[#09090b]/85">
-                <Camera className="h-6 w-6 text-zinc-500" />
-                <span className="text-xs text-zinc-400">
-                  {paused
-                    ? "Paused while Verify is open"
-                    : webcamStatus === "starting"
-                      ? "Starting camera..."
-                      : "Camera inactive"}
-                </span>
-              </div>
-            )}
-          </div>
-
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <ActionButton
-                size="sm"
-                variant="ghost"
-                aria-label="Switch front or rear camera"
-                onClick={(e) => {
-                  void webcam.toggleFacingMode();
-                  e.currentTarget.blur();
-                }}
-              >
-                <SwitchCamera className="h-3.5 w-3.5" />
-                <span>{webcam.facingMode === "environment" ? "Rear" : "Front"}</span>
-              </ActionButton>
-              <ActionButton
-                size="sm"
-                variant={flipHorizontal ? "primary" : "ghost"}
-                aria-label="Flip live guide camera"
-                onClick={(e) => {
-                  setFlipHorizontal((v) => !v);
-                  e.currentTarget.blur();
-                }}
-              >
-                <FlipHorizontal2 className="h-3.5 w-3.5" />
-                <span>Flip</span>
-              </ActionButton>
-              <ActionButton
-                size="sm"
-                variant="ghost"
-                aria-label="Rescan current stage"
-                onClick={(e) => {
-                  clearLock();
-                  e.currentTarget.blur();
-                }}
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>Rescan</span>
-              </ActionButton>
-            </div>
-
-            {webcam.devices.length > 1 && (
-              <CustomSelect
-                ariaLabel="Select live guide webcam"
-                align="right"
-                value={webcam.activeDeviceId}
-                onChange={(id) => void webcam.switchDevice(id)}
-                options={webcam.devices.map((d, idx) => ({
-                  value: d.deviceId,
-                  label: d.label || `Camera ${idx + 1}`,
-                }))}
-                className="max-w-[175px]"
-              />
-            )}
-          </div>
-        </div>
-
-        {/* Center: High-contrast OLL / PLL alg & holding direction */}
-        <div className="md:col-span-4 space-y-3 min-w-0">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <StatusBadge tone="emerald">Auto OLL → PLL</StatusBadge>
-            {locked && <StatusBadge>{locked.stage}</StatusBadge>}
-            {locked && hasCustomAlg && <StatusBadge tone="amber">Custom</StatusBadge>}
-          </div>
-
-          {webcam.error || modelError ? (
-            <p role="alert" className="text-xs text-red-400">
-              {webcam.error ?? modelError}
-            </p>
-          ) : locked ? (
-            <div className="space-y-2.5">
-              <div
-                data-testid="live-guide-case"
-                className="text-lg font-semibold text-zinc-100"
-              >
-                {locked.match.algCase.name}
-              </div>
-
-              {!hasCustomAlg && (
-                <div
-                  className={`rounded-lg px-3 py-2 text-xs font-medium border ${
-                    locked.match.preAuf
-                      ? "bg-amber-500/10 text-amber-200 border-amber-500/25"
-                      : "bg-emerald-500/10 text-emerald-200 border-emerald-500/25"
-                  }`}
-                >
-                  {formatTopTurnInstruction(locked.match.preAuf, locked.frontFace)}
+              {webcamStatus === "active" && modelState === "loading" && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/60 text-[10px] md:text-xs text-zinc-200 text-center px-1">
+                  <Loader2 className="h-4 w-4 md:h-5 md:w-5 animate-spin text-zinc-300" />
+                  <span>Loading AI...</span>
                 </div>
               )}
 
-              <div className="surface-inset rounded-lg px-3.5 py-3">
-                <p
-                  data-testid="live-guide-alg"
-                  className="font-mono text-lg md:text-xl font-medium text-white tracking-wide break-words"
+              {webcamStatus !== "active" && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 p-2 md:p-4 text-center bg-[#09090b]/85">
+                  <Camera className="h-5 w-5 md:h-6 md:w-6 text-zinc-500" />
+                  <span className="text-[10px] md:text-xs text-zinc-400 leading-tight">
+                    {paused
+                      ? "Paused"
+                      : webcamStatus === "starting"
+                        ? "Starting..."
+                        : "Inactive"}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Desktop camera controls stay under desktop video */}
+            <div className="hidden md:flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <ActionButton
+                  size="sm"
+                  variant="ghost"
+                  aria-label="Switch front or rear camera"
+                  onClick={(e) => {
+                    void webcam.toggleFacingMode();
+                    e.currentTarget.blur();
+                  }}
                 >
-                  {activeAlg}
-                </p>
+                  <SwitchCamera className="h-3.5 w-3.5" />
+                  <span>{webcam.facingMode === "environment" ? "Rear" : "Front"}</span>
+                </ActionButton>
+                <ActionButton
+                  size="sm"
+                  variant={flipHorizontal ? "primary" : "ghost"}
+                  aria-label="Flip live guide camera"
+                  onClick={(e) => {
+                    setFlipHorizontal((v) => !v);
+                    e.currentTarget.blur();
+                  }}
+                >
+                  <FlipHorizontal2 className="h-3.5 w-3.5" />
+                  <span>Flip</span>
+                </ActionButton>
+                <ActionButton
+                  size="sm"
+                  variant="ghost"
+                  aria-label="Rescan current stage"
+                  onClick={(e) => {
+                    clearLock();
+                    e.currentTarget.blur();
+                  }}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Rescan</span>
+                </ActionButton>
               </div>
 
-              <p className="text-[11px] text-zinc-500">
-                {locked.guideStage === "PLL"
-                  ? "Locked on PLL while you execute. Finish the cube or click Rescan."
-                  : locked.guideStage === "EOLL"
-                    ? "Locked while you orient edges — advances automatically once Yellow cross is done."
-                    : "Locked on OLL while you execute — advances automatically to PLL once top is all Yellow."}
-              </p>
+              {webcam.devices.length > 1 && (
+                <CustomSelect
+                  ariaLabel="Select live guide webcam"
+                  align="right"
+                  value={webcam.activeDeviceId}
+                  onChange={(id) => void webcam.switchDevice(id)}
+                  options={webcam.devices.map((d, idx) => ({
+                    value: d.deviceId,
+                    label: d.label || `Camera ${idx + 1}`,
+                  }))}
+                  className="max-w-[175px]"
+                />
+              )}
             </div>
-          ) : (
-            <div className="space-y-1.5 py-4">
-              <p className="text-sm font-medium text-zinc-200">
-                {statusNote ?? "Ready for last layer"}
-              </p>
-              <p className="text-xs text-zinc-400">
-                Finish F2L, then show Yellow on top + 2 side faces. Locks your OLL alg
-                steady while you turn, then automatically advances to PLL once the top is
-                all Yellow.
-              </p>
+          </div>
+
+          {/* Center: High-contrast OLL / PLL alg & holding direction */}
+          <div className="flex-1 min-w-0 md:col-span-4 space-y-2 md:space-y-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <StatusBadge tone="emerald">Auto OLL → PLL</StatusBadge>
+              {locked && <StatusBadge>{locked.stage}</StatusBadge>}
+              {locked && hasCustomAlg && <StatusBadge tone="amber">Custom</StatusBadge>}
             </div>
+
+            {webcam.error || modelError ? (
+              <p role="alert" className="text-xs text-red-400">
+                {webcam.error ?? modelError}
+              </p>
+            ) : locked ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div
+                    data-testid="live-guide-case"
+                    className="text-base md:text-lg font-semibold text-zinc-100 truncate"
+                  >
+                    {locked.match.algCase.name}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      setShowMobile3d((v) => !v);
+                      e.currentTarget.blur();
+                    }}
+                    className={`md:hidden inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium border transition-colors cursor-pointer shrink-0 ${
+                      showMobile3d
+                        ? "bg-white/[0.12] text-zinc-100 border-white/20"
+                        : "bg-white/[0.04] text-zinc-400 border-white/10"
+                    }`}
+                  >
+                    <Box className="h-3 w-3" />
+                    <span>{showMobile3d ? "Hide 3D" : "3D"}</span>
+                  </button>
+                </div>
+
+                {!hasCustomAlg && (
+                  <div
+                    className={`rounded-lg px-2.5 py-1.5 md:px-3 md:py-2 text-[11px] md:text-xs font-medium border ${
+                      locked.match.preAuf
+                        ? "bg-amber-500/10 text-amber-200 border-amber-500/25"
+                        : "bg-emerald-500/10 text-emerald-200 border-emerald-500/25"
+                    }`}
+                  >
+                    {formatTopTurnInstruction(locked.match.preAuf, locked.frontFace)}
+                  </div>
+                )}
+
+                <div className="surface-inset rounded-lg px-3 py-2 md:px-3.5 md:py-3">
+                  <p
+                    data-testid="live-guide-alg"
+                    className="font-mono text-sm sm:text-base md:text-xl font-medium text-white tracking-wide break-words"
+                  >
+                    {activeAlg}
+                  </p>
+                </div>
+
+                <p className="hidden md:block text-[11px] text-zinc-500">
+                  {locked.guideStage === "PLL"
+                    ? "Locked on PLL while you execute. Finish the cube or click Rescan."
+                    : locked.guideStage === "EOLL"
+                      ? "Locked while you orient edges — advances automatically once Yellow cross is done."
+                      : "Locked on OLL while you execute — advances automatically to PLL once top is all Yellow."}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-1 md:space-y-1.5 md:py-4">
+                <p className="text-xs md:text-sm font-medium text-zinc-200">
+                  {statusNote ?? "Ready for last layer"}
+                </p>
+                <p className="text-[11px] md:text-xs text-zinc-400 leading-snug">
+                  <span className="md:hidden">
+                    Show Yellow top + 2 sides. Locks OLL, then auto-advances to PLL.
+                  </span>
+                  <span className="hidden md:inline">
+                    Finish F2L, then show Yellow on top + 2 side faces. Locks your OLL alg
+                    steady while you turn, then automatically advances to PLL once the top is
+                    all Yellow.
+                  </span>
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Mobile compact camera controls bar (wraps cleanly, zero overflow) */}
+        <div className="flex md:hidden flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-white/[0.07]">
+          <div className="flex flex-wrap items-center gap-1">
+            <ActionButton
+              size="sm"
+              variant="ghost"
+              aria-label="Switch front or rear camera"
+              onClick={(e) => {
+                void webcam.toggleFacingMode();
+                e.currentTarget.blur();
+              }}
+            >
+              <SwitchCamera className="h-3.5 w-3.5" />
+              <span>{webcam.facingMode === "environment" ? "Rear" : "Front"}</span>
+            </ActionButton>
+            <ActionButton
+              size="sm"
+              variant={flipHorizontal ? "primary" : "ghost"}
+              aria-label="Flip live guide camera"
+              onClick={(e) => {
+                setFlipHorizontal((v) => !v);
+                e.currentTarget.blur();
+              }}
+            >
+              <FlipHorizontal2 className="h-3.5 w-3.5" />
+              <span>Flip</span>
+            </ActionButton>
+            <ActionButton
+              size="sm"
+              variant="ghost"
+              aria-label="Rescan current stage"
+              onClick={(e) => {
+                clearLock();
+                e.currentTarget.blur();
+              }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Rescan</span>
+            </ActionButton>
+          </div>
+
+          {webcam.devices.length > 1 && (
+            <CustomSelect
+              ariaLabel="Select live guide webcam"
+              align="right"
+              value={webcam.activeDeviceId}
+              onChange={(id) => void webcam.switchDevice(id)}
+              options={webcam.devices.map((d, idx) => ({
+                value: d.deviceId,
+                label: d.label || `Camera ${idx + 1}`,
+              }))}
+              className="max-w-[140px]"
+            />
           )}
         </div>
 
-        {/* Right: 3D cube showing exact face orientation for the alg */}
-        <div className="md:col-span-4 flex flex-col items-center gap-1.5">
-          <div className="w-full h-[290px] surface-inset rounded-xl p-2 flex items-center justify-center">
+        {/* Right: 3D cube — always shown on desktop; on mobile only shown when locked & expanded */}
+        <div
+          className={`${
+            locked && showMobile3d ? "flex" : "hidden md:flex"
+          } md:col-span-4 flex-col items-center gap-1.5`}
+        >
+          <div className="w-full h-[210px] md:h-[290px] surface-inset rounded-xl p-2 flex items-center justify-center">
             {locked ? (
               <TwistyPlayer
                 alg={activeAlg}
