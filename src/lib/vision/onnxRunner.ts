@@ -112,25 +112,178 @@ function disposeTensor(t: unknown): void {
   }
 }
 
-export function loadOnnxCubeModels(base = "/models/"): Promise<OnnxCubeModels> {
-  if (typeof window !== "undefined" && window.__cubelensOrtModels) {
-    return window.__cubelensOrtModels;
+export interface OnnxLoadProgress {
+  phase: "downloading" | "initializing";
+  loadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  label: string;
+}
+
+const ONNX_CACHE_NAME = "cubelens-onnx-v0.3.0";
+const MODEL_SIZE_ESTIMATES: Record<string, number> = {
+  finder: 9_916_112,
+  refiner: 9_916_112,
+  "reader-3": 2_917_241,
+};
+
+const progressListeners = new Set<(p: OnnxLoadProgress) => void>();
+let lastProgress: OnnxLoadProgress | null = null;
+
+function emitProgress(progress: OnnxLoadProgress): void {
+  lastProgress = progress;
+  for (const listener of progressListeners) {
+    try {
+      listener(progress);
+    } catch {
+      // Ignore subscriber errors
+    }
   }
+}
+
+async function fetchModelBytesCached(
+  url: string,
+  estimatedBytes: number,
+  onDelta: (loaded: number, total: number) => void
+): Promise<Uint8Array> {
+  let cache: Cache | null = null;
+  if (typeof window !== "undefined" && "caches" in window) {
+    try {
+      cache = await window.caches.open(ONNX_CACHE_NAME);
+      const hit = await cache.match(url);
+      if (hit && hit.ok) {
+        const buf = await hit.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        onDelta(bytes.byteLength, bytes.byteLength);
+        return bytes;
+      }
+    } catch {
+      cache = null;
+    }
+  }
+
+  const resp = await fetch(url);
+  if (!resp.ok) {
+    throw new Error(`Missing model ${url}. Run \`npm run setup:onnx\`.`);
+  }
+
+  const headerLen = Number(resp.headers.get("content-length") || 0);
+  const total = headerLen > 0 ? headerLen : estimatedBytes;
+
+  let bytes: Uint8Array;
+  if (resp.body && typeof resp.body.getReader === "function") {
+    const reader = resp.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let loaded = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value);
+        loaded += value.byteLength;
+        onDelta(loaded, Math.max(total, loaded));
+      }
+    }
+    bytes = new Uint8Array(loaded);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+  } else {
+    const buf = await resp.arrayBuffer();
+    bytes = new Uint8Array(buf);
+    onDelta(bytes.byteLength, bytes.byteLength);
+  }
+
+  if (cache) {
+    try {
+      await cache.put(
+        url,
+        new Response(bytes.slice().buffer, {
+          headers: { "Content-Type": "application/octet-stream" },
+        })
+      );
+    } catch {
+      // Ignore quota / private-browsing cache write errors
+    }
+  }
+
+  return bytes;
+}
+
+export function loadOnnxCubeModels(
+  base = "/models/",
+  onProgress?: (progress: OnnxLoadProgress) => void
+): Promise<OnnxCubeModels> {
+  if (onProgress) {
+    progressListeners.add(onProgress);
+    if (lastProgress) onProgress(lastProgress);
+  }
+
+  const cleanup = () => {
+    if (onProgress) progressListeners.delete(onProgress);
+  };
+
+  if (typeof window !== "undefined" && window.__cubelensOrtModels) {
+    return window.__cubelensOrtModels.finally(cleanup);
+  }
+
   const promise = runSerialized(() => openOnnxCubeModels(base)).catch((err) => {
     if (typeof window !== "undefined") {
       window.__cubelensOrtModels = null;
     }
+    lastProgress = null;
     throw err;
   });
   if (typeof window !== "undefined") {
     window.__cubelensOrtModels = promise;
   }
-  return promise;
+  return promise.finally(cleanup);
 }
 
 async function openOnnxCubeModels(base: string): Promise<OnnxCubeModels> {
-  const ort = await loadOrtRuntime();
-  const metaResp = await fetch(`${base}meta.json`, { cache: "no-cache" });
+  const modelNames = ["finder", "refiner", "reader-3"] as const;
+  const loadedPerModel = [0, 0, 0];
+  const totalPerModel = modelNames.map((n) => MODEL_SIZE_ESTIMATES[n] ?? 1);
+
+  const reportDownload = () => {
+    const loadedBytes = loadedPerModel[0] + loadedPerModel[1] + loadedPerModel[2];
+    const totalBytes = totalPerModel[0] + totalPerModel[1] + totalPerModel[2];
+    const percent = Math.min(99, Math.round((loadedBytes / Math.max(1, totalBytes)) * 100));
+    const loadedMb = (loadedBytes / (1024 * 1024)).toFixed(1);
+    const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
+    emitProgress({
+      phase: "downloading",
+      loadedBytes,
+      totalBytes,
+      percent,
+      label: `Downloading AI models (${loadedMb} / ${totalMb} MB · ${percent}%)`,
+    });
+  };
+  reportDownload();
+
+  // Fetch ORT script, metadata, and all 3 ONNX binaries in parallel (with Cache API)
+  const [ort, metaResp, finderBytes, refinerBytes, reader3Bytes] = await Promise.all([
+    loadOrtRuntime(),
+    fetch(`${base}meta.json`),
+    fetchModelBytesCached(`${base}finder.onnx`, totalPerModel[0], (l, t) => {
+      loadedPerModel[0] = l;
+      totalPerModel[0] = t;
+      reportDownload();
+    }),
+    fetchModelBytesCached(`${base}refiner.onnx`, totalPerModel[1], (l, t) => {
+      loadedPerModel[1] = l;
+      totalPerModel[1] = t;
+      reportDownload();
+    }),
+    fetchModelBytesCached(`${base}reader-3.onnx`, totalPerModel[2], (l, t) => {
+      loadedPerModel[2] = l;
+      totalPerModel[2] = t;
+      reportDownload();
+    }),
+  ]);
+
   if (!metaResp.ok) {
     throw new Error(
       "ONNX model files not found in public/models/. Run `npm run setup:onnx`."
@@ -138,25 +291,38 @@ async function openOnnxCubeModels(base: string): Promise<OnnxCubeModels> {
   }
   const meta: OnnxMeta = await metaResp.json();
 
-  const hasWebGpu = typeof navigator !== "undefined" && Reflect.has(navigator, "gpu");
-  const backend: "webgpu" | "wasm" = hasWebGpu ? "webgpu" : "wasm";
+  const totalBytes =
+    finderBytes.byteLength + refinerBytes.byteLength + reader3Bytes.byteLength;
+  emitProgress({
+    phase: "initializing",
+    loadedBytes: totalBytes,
+    totalBytes,
+    percent: 100,
+    label: "Initializing AI engine...",
+  });
+
+  // Verify a real WebGPU adapter is available to avoid slow fallback stalls on unsupported GPUs
+  let backend: "webgpu" | "wasm" = "wasm";
+  if (typeof navigator !== "undefined" && Reflect.has(navigator, "gpu")) {
+    try {
+      const gpu = (navigator as Navigator & {
+        gpu?: { requestAdapter: () => Promise<unknown> };
+      }).gpu;
+      const adapter = await gpu?.requestAdapter();
+      if (adapter) backend = "webgpu";
+    } catch {
+      backend = "wasm";
+    }
+  }
+
   const options: Ort.InferenceSession.SessionOptions = {
     executionProviders: backend === "webgpu" ? ["webgpu", "wasm"] : ["wasm"],
   };
 
-  const openSession = async (name: string) => {
-    const resp = await fetch(`${base}${name}.onnx`);
-    if (!resp.ok) {
-      throw new Error(`Missing model ${base}${name}.onnx. Run \`npm run setup:onnx\`.`);
-    }
-    const bytes = await resp.arrayBuffer();
-    return ort.InferenceSession.create(new Uint8Array(bytes), options);
-  };
-
-  // Create sequentially so WebGPU device initialization does not race
-  const finder = await openSession("finder");
-  const refiner = await openSession("refiner");
-  const reader3 = await openSession("reader-3");
+  // Create sessions sequentially on already-downloaded buffers so WebGPU init never races
+  const finder = await ort.InferenceSession.create(finderBytes, options);
+  const refiner = await ort.InferenceSession.create(refinerBytes, options);
+  const reader3 = await ort.InferenceSession.create(reader3Bytes, options);
 
   return { ort, meta, finder, refiner, reader3, backend };
 }

@@ -29,6 +29,7 @@ import {
   loadOnnxCubeModels,
   readCubeStickersOnnx,
   type OnnxCubeModels,
+  type OnnxLoadProgress,
 } from "@/lib/vision/onnxRunner";
 import {
   verifyScannedScramble,
@@ -77,6 +78,7 @@ export function ScrambleVerifyModal({
     "idle"
   );
   const [modelError, setModelError] = useState<string | null>(null);
+  const [loadProgress, setLoadProgress] = useState<OnnxLoadProgress | null>(null);
   const [detectedCorners, setDetectedCorners] = useState<Point[] | null>(null);
   const [detectedColors, setDetectedColors] = useState<(CubeColorName | null)[] | null>(
     null
@@ -178,11 +180,14 @@ export function ScrambleVerifyModal({
     let cancelled = false;
     setModelState("loading");
     setModelError(null);
-    void loadOnnxCubeModels("/models/")
+    void loadOnnxCubeModels("/models/", (p) => {
+      if (!cancelled) setLoadProgress(p);
+    })
       .then((loaded) => {
         if (cancelled) return;
         modelsRef.current = loaded;
         setModelState("ready");
+        setLoadProgress(null);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -409,9 +414,17 @@ export function ScrambleVerifyModal({
                 )}
 
                 {webcamStatus === "active" && modelState === "loading" && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60 text-xs text-zinc-200">
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/70 px-6 text-center text-xs text-zinc-200">
                     <Loader2 className="h-5 w-5 animate-spin" />
-                    <span>Loading 3×3 AI models...</span>
+                    <span>{loadProgress?.label ?? "Loading 3×3 AI models..."}</span>
+                    {loadProgress && (
+                      <div className="w-44 h-1.5 rounded-full bg-white/15 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-emerald-400 transition-[width] duration-150"
+                          style={{ width: `${loadProgress.percent}%` }}
+                        />
+                      </div>
+                    )}
                   </div>
                 )}
 

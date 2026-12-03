@@ -42,6 +42,7 @@ import {
   loadOnnxCubeModels,
   readCubeStickersOnnx,
   type OnnxCubeModels,
+  type OnnxLoadProgress,
 } from "@/lib/vision/onnxRunner";
 import {
   recognizeScannedF2L,
@@ -139,6 +140,7 @@ export function ScannerView() {
     null
   );
   const [modelError, setModelError] = useState<string | null>(null);
+  const [loadProgress, setLoadProgress] = useState<OnnxLoadProgress | null>(null);
 
   const [detectedCorners, setDetectedCorners] = useState<Point[] | null>(null);
   const [detectedColors, setDetectedColors] = useState<
@@ -174,10 +176,11 @@ export function ScannerView() {
     setModelState("loading");
     setModelError(null);
     try {
-      const loaded = await loadOnnxCubeModels("/models/");
+      const loaded = await loadOnnxCubeModels("/models/", setLoadProgress);
       modelsRef.current = loaded;
       setModelBackend(loaded.backend);
       setModelState("ready");
+      setLoadProgress(null);
       return loaded;
     } catch (err) {
       setModelState("error");
@@ -811,9 +814,17 @@ export function ScannerView() {
             )}
 
             {webcam.status === "active" && modelState === "loading" && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60 text-xs text-zinc-200">
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/70 px-6 text-center text-xs text-zinc-200">
                 <Loader2 className="h-6 w-6 animate-spin text-zinc-300" />
-                <span>Loading 3×3 AI models...</span>
+                <span>{loadProgress?.label ?? "Loading 3×3 AI models..."}</span>
+                {loadProgress && (
+                  <div className="w-48 h-1.5 rounded-full bg-white/15 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-emerald-400 transition-[width] duration-150"
+                      style={{ width: `${loadProgress.percent}%` }}
+                    />
+                  </div>
+                )}
               </div>
             )}
 

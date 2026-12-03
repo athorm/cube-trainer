@@ -31,6 +31,7 @@ import {
   loadOnnxCubeModels,
   readCubeStickersOnnx,
   type OnnxCubeModels,
+  type OnnxLoadProgress,
 } from "@/lib/vision/onnxRunner";
 import type { PreAuf, ScannedMatch } from "@/lib/vision/recognize";
 import { StabilityTracker } from "@/lib/vision/stability";
@@ -102,6 +103,7 @@ export function LiveAlgGuidePanel({
     "idle"
   );
   const [modelError, setModelError] = useState<string | null>(null);
+  const [loadProgress, setLoadProgress] = useState<OnnxLoadProgress | null>(null);
   const [detectedCorners, setDetectedCorners] = useState<Point[] | null>(null);
   const [detectedColors, setDetectedColors] = useState<(CubeColorName | null)[] | null>(
     null
@@ -169,11 +171,14 @@ export function LiveAlgGuidePanel({
     let cancelled = false;
     setModelState("loading");
     setModelError(null);
-    void loadOnnxCubeModels("/models/")
+    void loadOnnxCubeModels("/models/", (p) => {
+      if (!cancelled) setLoadProgress(p);
+    })
       .then((loaded) => {
         if (cancelled) return;
         modelsRef.current = loaded;
         setModelState("ready");
+        setLoadProgress(null);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -371,9 +376,23 @@ export function LiveAlgGuidePanel({
               )}
 
               {webcamStatus === "active" && modelState === "loading" && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/60 text-[10px] md:text-xs text-zinc-200 text-center px-1">
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/70 text-[10px] md:text-xs text-zinc-200 text-center px-2">
                   <Loader2 className="h-4 w-4 md:h-5 md:w-5 animate-spin text-zinc-300" />
-                  <span>Loading AI...</span>
+                  <span className="leading-tight">
+                    {loadProgress
+                      ? loadProgress.phase === "initializing"
+                        ? "Initializing AI..."
+                        : `AI ${loadProgress.percent}%`
+                      : "Loading AI..."}
+                  </span>
+                  {loadProgress && (
+                    <div className="w-20 md:w-32 h-1 rounded-full bg-white/15 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-emerald-400 transition-[width] duration-150"
+                        style={{ width: `${loadProgress.percent}%` }}
+                      />
+                    </div>
+                  )}
                 </div>
               )}
 
