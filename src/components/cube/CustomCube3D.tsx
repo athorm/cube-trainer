@@ -42,11 +42,21 @@ function easeInOutCubic(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
+function isMobileViewport(): boolean {
+  if (typeof window === "undefined") return false;
+  return (
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+    (typeof window.matchMedia === "function" &&
+      window.matchMedia("(pointer: coarse)").matches)
+  );
+}
+
 function createRoundedTileGeometry(
   size: number,
   radius: number,
   depth: number,
-  bevel: number
+  bevel: number,
+  lowPoly = false
 ): THREE.ExtrudeGeometry {
   const half = size / 2;
   const r = Math.min(radius, half * 0.45);
@@ -64,11 +74,11 @@ function createRoundedTileGeometry(
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth,
     bevelEnabled: true,
-    bevelSegments: 4,
+    bevelSegments: lowPoly ? 2 : 4,
     steps: 1,
     bevelSize: bevel,
     bevelThickness: bevel,
-    curveSegments: 8,
+    curveSegments: lowPoly ? 4 : 8,
   });
   geo.center();
   return geo;
@@ -136,10 +146,11 @@ export function CustomCube3D({
 
   const mountRef = useRef<HTMLDivElement | null>(null);
   const resetViewRef = useRef<(() => void) | null>(null);
+  const requestRenderRef = useRef<(() => void) | null>(null);
   const cubiesRef = useRef<CubieEntry[]>([]);
   const cubeRootRef = useRef<THREE.Group | null>(null);
   const pivotRef = useRef<THREE.Group | null>(null);
-  const faceMaterialsRef = useRef<Record<FaceColor, THREE.MeshPhysicalMaterial> | null>(
+  const faceMaterialsRef = useRef<Record<FaceColor, THREE.Material> | null>(
     null
   );
   const activeTurnRef = useRef<ActiveTurn | null>(null);
@@ -168,6 +179,7 @@ export function CustomCube3D({
         mesh.material = mats[state[idx]];
       }
     }
+    requestRenderRef.current?.();
   }, []);
 
   const detachPivotToRoot = useCallback(() => {
@@ -225,6 +237,7 @@ export function CustomCube3D({
         targetStep: direction === 1 ? moveIndex + 1 : moveIndex,
         continuePlaying,
       };
+      requestRenderRef.current?.();
     },
     [applyStickerState, detachPivotToRoot]
   );
@@ -259,8 +272,9 @@ export function CustomCube3D({
       return;
     }
 
+    const mobile = isMobileViewport();
     setWebglFailed(false);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2));
     renderer.toneMapping = THREE.NeutralToneMapping;
     renderer.toneMappingExposure = 0.94;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -301,7 +315,7 @@ export function CustomCube3D({
     pivotRef.current = pivot;
 
     // Dark internal speedcube core sphere (visible in seams while turning)
-    const coreGeo = new THREE.SphereGeometry(1.22, 24, 24);
+    const coreGeo = new THREE.SphereGeometry(1.22, mobile ? 14 : 24, mobile ? 14 : 24);
     const coreMat = new THREE.MeshStandardMaterial({
       color: 0x060609,
       roughness: 0.85,
@@ -316,31 +330,43 @@ export function CustomCube3D({
       bodySize,
       bodySize,
       bodySize,
-      4,
+      mobile ? 2 : 4,
       isStickerless ? 0.14 : 0.105
     );
-    const bodyMat = new THREE.MeshPhysicalMaterial({
-      color: isStickerless ? 0x0b0b0f : 0x08080c,
-      roughness: isStickerless ? 0.55 : 0.58,
-      metalness: isStickerless ? 0.04 : 0.08,
-      clearcoat: 0.1,
-    });
+    const bodyMat = mobile
+      ? new THREE.MeshStandardMaterial({
+          color: isStickerless ? 0x0b0b0f : 0x08080c,
+          roughness: isStickerless ? 0.55 : 0.58,
+          metalness: isStickerless ? 0.04 : 0.08,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: isStickerless ? 0x0b0b0f : 0x08080c,
+          roughness: isStickerless ? 0.55 : 0.58,
+          metalness: isStickerless ? 0.04 : 0.08,
+          clearcoat: 0.1,
+        });
 
     // Stickerless: wide flush beveled satin tiles; Stickered: crisp black-bordered glossy tiles
     const tileGeo = isStickerless
-      ? createRoundedTileGeometry(0.87, 0.16, 0.026, 0.026)
-      : createRoundedTileGeometry(0.74, 0.14, 0.012, 0.008);
+      ? createRoundedTileGeometry(0.87, 0.16, 0.026, 0.026, mobile)
+      : createRoundedTileGeometry(0.74, 0.14, 0.012, 0.008, mobile);
     const tileOffset = isStickerless ? 0.448 : 0.48;
 
-    const faceMaterials = {} as Record<FaceColor, THREE.MeshPhysicalMaterial>;
+    const faceMaterials = {} as Record<FaceColor, THREE.Material>;
     for (const face of ["U", "R", "F", "D", "L", "B"] as const) {
-      faceMaterials[face] = new THREE.MeshPhysicalMaterial({
-        color: FACE_COLORS[face],
-        roughness: isStickerless ? 0.34 : 0.16,
-        metalness: 0.0,
-        clearcoat: isStickerless ? 0.32 : 0.72,
-        clearcoatRoughness: isStickerless ? 0.14 : 0.08,
-      });
+      faceMaterials[face] = mobile
+        ? new THREE.MeshStandardMaterial({
+            color: FACE_COLORS[face],
+            roughness: isStickerless ? 0.34 : 0.18,
+            metalness: 0.0,
+          })
+        : new THREE.MeshPhysicalMaterial({
+            color: FACE_COLORS[face],
+            roughness: isStickerless ? 0.34 : 0.16,
+            metalness: 0.0,
+            clearcoat: isStickerless ? 0.32 : 0.72,
+            clearcoatRoughness: isStickerless ? 0.14 : 0.08,
+          });
     }
     faceMaterialsRef.current = faceMaterials;
 
@@ -377,6 +403,14 @@ export function CustomCube3D({
     let orbited = false;
     let lastX = 0;
     let lastY = 0;
+    let rafId = 0;
+    let disposed = false;
+
+    const scheduleRender = () => {
+      if (disposed || rafId !== 0) return;
+      rafId = requestAnimationFrame(renderLoop);
+    };
+    requestRenderRef.current = scheduleRender;
 
     const resetView = () => {
       targetTheta = HOME_THETA;
@@ -385,6 +419,7 @@ export function CustomCube3D({
         orbited = false;
         setIsOrbited(false);
       }
+      scheduleRender();
     };
     resetViewRef.current = resetView;
     setIsOrbited(false);
@@ -394,6 +429,7 @@ export function CustomCube3D({
       lastX = e.clientX;
       lastY = e.clientY;
       renderer.domElement.setPointerCapture(e.pointerId);
+      scheduleRender();
     };
     const onPointerMove = (e: PointerEvent) => {
       if (!dragging) return;
@@ -410,12 +446,14 @@ export function CustomCube3D({
         orbited = movedAway;
         setIsOrbited(movedAway);
       }
+      scheduleRender();
     };
     const onPointerUp = (e: PointerEvent) => {
       dragging = false;
       if (renderer.domElement.hasPointerCapture(e.pointerId)) {
         renderer.domElement.releasePointerCapture(e.pointerId);
       }
+      scheduleRender();
     };
     const onDblClick = () => {
       resetView();
@@ -435,17 +473,24 @@ export function CustomCube3D({
       camera.aspect = aspect;
       camera.updateProjectionMatrix();
       cameraDist = computeCameraDist(aspect);
+      scheduleRender();
     };
-    resize();
-    const ro = new ResizeObserver(resize);
-    ro.observe(container);
 
-    let rafId = 0;
     const renderLoop = (now: number) => {
-      rafId = requestAnimationFrame(renderLoop);
+      rafId = 0;
+      if (disposed) return;
 
-      theta += (targetTheta - theta) * 0.16;
-      phi += (targetPhi - phi) * 0.16;
+      const dTheta = targetTheta - theta;
+      const dPhi = targetPhi - phi;
+      const orbitMoving = Math.abs(dTheta) > 0.0005 || Math.abs(dPhi) > 0.0005;
+      if (orbitMoving) {
+        theta += dTheta * 0.18;
+        phi += dPhi * 0.18;
+      } else {
+        theta = targetTheta;
+        phi = targetPhi;
+      }
+
       camera.position.set(
         cameraDist * Math.sin(phi) * Math.sin(theta),
         cameraDist * Math.cos(phi),
@@ -488,11 +533,22 @@ export function CustomCube3D({
       }
 
       renderer.render(scene, camera);
+
+      // Only continue RAF while dragging, damping orbit, or animating a move (0% idle GPU)
+      if (dragging || orbitMoving || activeTurnRef.current !== null) {
+        scheduleRender();
+      }
     };
-    rafId = requestAnimationFrame(renderLoop);
+
+    resize();
+    const ro = new ResizeObserver(resize);
+    ro.observe(container);
+    scheduleRender();
 
     return () => {
-      cancelAnimationFrame(rafId);
+      disposed = true;
+      if (rafId !== 0) cancelAnimationFrame(rafId);
+      requestRenderRef.current = null;
       ro.disconnect();
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       renderer.domElement.removeEventListener("pointermove", onPointerMove);

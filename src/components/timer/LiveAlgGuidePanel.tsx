@@ -34,7 +34,11 @@ import {
   type OnnxLoadProgress,
 } from "@/lib/vision/onnxRunner";
 import type { PreAuf, ScannedMatch } from "@/lib/vision/recognize";
-import { StabilityTracker } from "@/lib/vision/stability";
+import {
+  AutoRearmGate,
+  StabilityTracker,
+  type RearmState,
+} from "@/lib/vision/stability";
 import { useSettingsStore } from "@/store/settings";
 import type { UserAlgPref } from "@/types/cube";
 
@@ -109,6 +113,8 @@ export function LiveAlgGuidePanel({
     null
   );
   const [lockProgress, setLockProgress] = useState(0);
+  const [lockRequired, setLockRequired] = useState(3);
+  const [gateState, setGateState] = useState<RearmState>("ready");
   const [locked, setLocked] = useState<LockedAutoMatch | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
 
@@ -117,6 +123,7 @@ export function LiveAlgGuidePanel({
   const cropCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const prevCornersRef = useRef<Point[] | null>(null);
   const trackerRef = useRef(new StabilityTracker(3));
+  const rearmGateRef = useRef(new AutoRearmGate());
   const currentStageRef = useRef<AutoGuideStage | null>(null);
   const wasRunningCamRef = useRef(false);
 
@@ -128,9 +135,12 @@ export function LiveAlgGuidePanel({
 
   const clearLock = useCallback(() => {
     trackerRef.current.reset();
+    rearmGateRef.current.reset();
     currentStageRef.current = null;
+    setGateState("ready");
     setLocked(null);
     setLockProgress(0);
+    setLockRequired(trackerRef.current.requiredFrames);
     setStatusNote(null);
   }, []);
 
@@ -177,6 +187,9 @@ export function LiveAlgGuidePanel({
       .then((loaded) => {
         if (cancelled) return;
         modelsRef.current = loaded;
+        rearmGateRef.current = new AutoRearmGate({
+          overrideFrames: loaded.backend === "wasm" ? 3 : 6,
+        });
         setModelState("ready");
         setLoadProgress(null);
       })
@@ -235,6 +248,20 @@ export function LiveAlgGuidePanel({
             prevCornersRef.current = found.corners;
             setDetectedCorners(found.corners);
 
+            const nowMs = Date.now();
+            const presence = rearmGateRef.current.reportPresence(
+              Boolean(found.corners),
+              nowMs
+            );
+            if (presence.justRearmed) {
+              trackerRef.current.reset();
+              currentStageRef.current = null;
+              setGateState("rearmed");
+              setLockProgress(0);
+              setLockRequired(trackerRef.current.requiredFrames);
+              setStatusNote("Ready for next cube");
+            }
+
             if (found.corners) {
               const pixels = ctx.getImageData(0, 0, FRAME_W, FRAME_H);
               const probs = await readCubeStickersOnnx(models, pixels, found.corners);
@@ -244,7 +271,6 @@ export function LiveAlgGuidePanel({
               const obs = decodeObservationToPartialZ2(probs, inside);
               if (obs) {
                 setDetectedColors(obs.cellColors);
-                const nowMs = Date.now();
 
                 if (obs.seesYellowTop) {
                   const auto = matchAutoLastLayer(
@@ -257,27 +283,41 @@ export function LiveAlgGuidePanel({
                       auto.stage,
                       auto.match.algCase.group
                     );
-                    // One-way progression: never let mid-algorithm turns overwrite a locked OLL/PLL
+                    const key = `${nextGuideStage}:${auto.match.algCase.id}:${auto.match.auf}`;
+                    const applyMatch = () => {
+                      currentStageRef.current = nextGuideStage;
+                      rearmGateRef.current.markLocked(key, nowMs);
+                      trackerRef.current.reset();
+                      setGateState("locked");
+                      setLocked({
+                        stage: auto.stage,
+                        guideStage: nextGuideStage,
+                        frontFace: obs.frontFace ?? "F",
+                        match: auto.match,
+                      });
+                      setStatusNote(null);
+                      setLockProgress(0);
+                      setLockRequired(trackerRef.current.requiredFrames);
+                    };
+
                     if (canAdvanceAutoStage(currentStageRef.current, nextGuideStage)) {
-                      const key = `${nextGuideStage}:${auto.match.algCase.id}:${auto.match.auf}`;
                       const stab = trackerRef.current.pushFrame({
                         key,
                         valid: true,
                         nowMs,
                       });
+                      setLockRequired(stab.required);
                       setLockProgress(stab.progress);
-                      if (stab.locked) {
-                        currentStageRef.current = nextGuideStage;
-                        setLocked({
-                          stage: auto.stage,
-                          guideStage: nextGuideStage,
-                          frontFace: obs.frontFace ?? "F",
-                          match: auto.match,
-                        });
-                        setStatusNote(null);
-                        trackerRef.current.reset();
-                        setLockProgress(0);
-                      }
+                      if (stab.locked) applyMatch();
+                    } else if (rearmGateRef.current.state === "locked") {
+                      const stab = rearmGateRef.current.pushInFrameOverride({
+                        key,
+                        valid: true,
+                        nowMs,
+                      });
+                      setLockRequired(stab.required);
+                      setLockProgress(stab.progress);
+                      if (stab.locked) applyMatch();
                     } else {
                       setLockProgress(0);
                     }
@@ -290,18 +330,34 @@ export function LiveAlgGuidePanel({
                       valid: true,
                       nowMs,
                     });
+                    setLockRequired(stab.required);
+                    setLockProgress(stab.progress);
                     if (stab.locked) {
                       currentStageRef.current = null;
+                      rearmGateRef.current.reset();
+                      trackerRef.current.reset();
+                      setGateState("ready");
                       setLocked(null);
                       setStatusNote("Last layer solved!");
-                      trackerRef.current.reset();
                       setLockProgress(0);
+                      setLockRequired(trackerRef.current.requiredFrames);
                     }
                   } else {
                     trackerRef.current.pushFrame({ key: "", valid: false, nowMs });
+                    rearmGateRef.current.pushInFrameOverride({
+                      key: "",
+                      valid: false,
+                      nowMs,
+                    });
                     setLockProgress(0);
                   }
                 } else {
+                  trackerRef.current.pushFrame({ key: "", valid: false, nowMs });
+                  rearmGateRef.current.pushInFrameOverride({
+                    key: "",
+                    valid: false,
+                    nowMs,
+                  });
                   setLockProgress(0);
                 }
               } else {
@@ -324,7 +380,13 @@ export function LiveAlgGuidePanel({
       }
 
       if (!cancelled) {
-        timer = setTimeout(() => void tick(), 65);
+        const isWasm = modelsRef.current?.backend === "wasm";
+        const delayMs = isWasm
+          ? rearmGateRef.current.state === "locked"
+            ? 320
+            : 180
+          : 65;
+        timer = setTimeout(() => void tick(), delayMs);
       }
     };
 
@@ -393,9 +455,9 @@ export function LiveAlgGuidePanel({
                 height={FRAME_H}
                 corners={detectedCorners}
                 cellColors={detectedColors}
-                locked={Boolean(locked)}
+                locked={gateState === "locked" && lockProgress === 0}
                 lockProgress={lockProgress}
-                lockRequired={trackerRef.current.requiredFrames}
+                lockRequired={lockRequired}
               />
             )}
 

@@ -178,6 +178,9 @@ export function ScannerView() {
     try {
       const loaded = await loadOnnxCubeModels("/models/", setLoadProgress);
       modelsRef.current = loaded;
+      rearmGateRef.current = new AutoRearmGate({
+        overrideFrames: loaded.backend === "wasm" ? 3 : 6,
+      });
       setModelBackend(loaded.backend);
       setModelState("ready");
       setLoadProgress(null);
@@ -713,7 +716,13 @@ export function ScannerView() {
       }
 
       if (!cancelled) {
-        rafTimer = setTimeout(() => void tick(), 65);
+        const isWasm = modelsRef.current?.backend === "wasm";
+        const delayMs = isWasm
+          ? rearmGateRef.current.state === "locked"
+            ? 320
+            : 180
+          : 65;
+        rafTimer = setTimeout(() => void tick(), delayMs);
       }
     };
 
