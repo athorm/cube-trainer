@@ -242,6 +242,39 @@ export function loadOnnxCubeModels(
   return promise.finally(cleanup);
 }
 
+function isMobileBrowser(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+}
+
+async function verifyCornerSessionWorks(
+  ort: OrtModule,
+  session: Ort.InferenceSession,
+  size: number
+): Promise<boolean> {
+  const dummy = new Float32Array(3 * size * size).fill(0.5);
+  const tensor = new ort.Tensor("float32", dummy, [1, 3, size, size]);
+  let out: Ort.InferenceSession.OnnxValueMapType | null = null;
+  try {
+    out = await session.run({ image: tensor });
+    const xy = out.corners?.data as Float32Array | undefined;
+    const pr = out.present?.data as Float32Array | undefined;
+    if (!xy || !pr || xy.length < 14 || pr.length < 1) return false;
+    if (!Number.isFinite(pr[0])) return false;
+    for (let i = 0; i < 14; i++) {
+      if (!Number.isFinite(xy[i])) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  } finally {
+    disposeTensor(tensor);
+    if (out) {
+      for (const value of Object.values(out)) disposeTensor(value);
+    }
+  }
+}
+
 async function openOnnxCubeModels(base: string): Promise<OnnxCubeModels> {
   const modelNames = ["finder", "refiner", "reader-3"] as const;
   const loadedPerModel = [0, 0, 0];
@@ -301,9 +334,14 @@ async function openOnnxCubeModels(base: string): Promise<OnnxCubeModels> {
     label: "Initializing AI engine...",
   });
 
-  // Verify a real WebGPU adapter is available to avoid slow fallback stalls on unsupported GPUs
+  // Mobile WebGPU (Android Mali/Adreno & iOS Safari) frequently outputs NaNs or stalls
+  // in onnxruntime-web convnets; use deterministic SIMD WASM directly on mobile devices.
   let backend: "webgpu" | "wasm" = "wasm";
-  if (typeof navigator !== "undefined" && Reflect.has(navigator, "gpu")) {
+  if (
+    !isMobileBrowser() &&
+    typeof navigator !== "undefined" &&
+    Reflect.has(navigator, "gpu")
+  ) {
     try {
       const gpu = (navigator as Navigator & {
         gpu?: { requestAdapter: () => Promise<unknown> };
@@ -315,12 +353,27 @@ async function openOnnxCubeModels(base: string): Promise<OnnxCubeModels> {
     }
   }
 
-  const options: Ort.InferenceSession.SessionOptions = {
+  let options: Ort.InferenceSession.SessionOptions = {
     executionProviders: backend === "webgpu" ? ["webgpu", "wasm"] : ["wasm"],
   };
 
-  // Create sessions sequentially on already-downloaded buffers so WebGPU init never races
-  const finder = await ort.InferenceSession.create(finderBytes, options);
+  // Create sessions sequentially on already-downloaded buffers so WebGPU init never races.
+  // Run a 1-frame sanity test on WebGPU to catch driver NaNs/errors and auto-fallback to WASM.
+  let finder = await ort.InferenceSession.create(finderBytes, options);
+  if (backend === "webgpu") {
+    const webgpuHealthy = await verifyCornerSessionWorks(ort, finder, meta.in_px);
+    if (!webgpuHealthy) {
+      try {
+        await finder.release();
+      } catch {
+        // Ignore release errors on broken WebGPU session
+      }
+      backend = "wasm";
+      options = { executionProviders: ["wasm"] };
+      finder = await ort.InferenceSession.create(finderBytes, options);
+    }
+  }
+
   const refiner = await ort.InferenceSession.create(refinerBytes, options);
   const reader3 = await ort.InferenceSession.create(reader3Bytes, options);
 

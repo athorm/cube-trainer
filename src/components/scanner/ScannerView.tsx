@@ -223,6 +223,7 @@ export function ScannerView() {
 
     let cancelled = false;
     let rafTimer: ReturnType<typeof setTimeout> | null = null;
+    let consecutiveErrors = 0;
 
     const tick = async () => {
       if (cancelled) return;
@@ -253,6 +254,7 @@ export function ScannerView() {
             );
 
             if (cancelled) return;
+            consecutiveErrors = 0;
             prevCornersRef.current = found.corners;
             setDetectedCorners(found.corners);
 
@@ -700,8 +702,13 @@ export function ScannerView() {
               setLockProgress(0);
             }
           }
-        } catch {
-          // Swallow transient frame decode errors without crashing loop
+        } catch (err) {
+          consecutiveErrors += 1;
+          if (consecutiveErrors === 3 && !cancelled) {
+            setStatusNote(
+              `AI frame error: ${err instanceof Error ? err.message : "inference failed"}`
+            );
+          }
         }
       }
 
@@ -794,6 +801,7 @@ export function ScannerView() {
           <div className="relative aspect-[4/3] w-full overflow-hidden rounded-lg bg-[#09090b] border border-white/[0.08]">
             <video
               ref={webcam.videoRef}
+              autoPlay
               playsInline
               muted
               className={`h-full w-full object-cover ${

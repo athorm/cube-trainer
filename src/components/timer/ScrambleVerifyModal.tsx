@@ -394,6 +394,7 @@ export function ScrambleVerifyModal({
               <div className="relative aspect-[4/3] w-full overflow-hidden rounded-lg bg-[#09090b] border border-white/[0.08]">
                 <video
                   ref={webcam.videoRef}
+                  autoPlay
                   playsInline
                   muted
                   className={`h-full w-full object-cover ${
